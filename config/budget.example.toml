@@ -1,0 +1,25 @@
+# Política padrão de orçamento de Compute Units (CCUs) do Google Colab
+# Defaults de projeto ajustáveis pelo usuário (não são tarifas oficiais fixas do Google).
+
+[budget]
+nominal_monthly_ccu = 200.0
+monthly_cap_ccu = 180.0
+reserve_ccu = 20.0
+session_cap_ccu = 12.0
+first_smoke_cap_ccu = 2.0
+session_max_minutes = 120
+idle_stop_minutes = 10
+poll_active_seconds = 60
+max_managed_sessions = 1
+warn_remaining_ccu = [100.0, 50.0, 25.0]
+auto_stop = true
+allow_paid_topup = false
+allow_cloud_billing = false
+allow_free_tier_fallback = false
+unknown_rate_requires_approval = true
+
+# Margens operacionais de segurança do supervisor
+shutdown_margin_minutes = 2.0
+min_shutdown_margin_ccu = 0.25
+max_consecutive_monitor_failures = 2
+conservative_fallback_rate_ccu_per_hour = 2.5

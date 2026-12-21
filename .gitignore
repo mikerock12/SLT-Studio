@@ -1,0 +1,61 @@
+# Atalho e executáveis locais
+/SmellsLikeTech-AIHub.exe
+/SmellsLikeTech-AIHub.lnk
+
+# Ambientes, ferramentas locais e caches (armazenados em D:\SLT-Studio)
+.venv/
+tools/
+cache/
+models/
+state/
+
+# Configurações locais reais (apenas *.example.* vão para o Git)
+config/settings.toml
+config/budget.toml
+.env
+.env.*
+
+# Segredos, chaves SSH e credenciais (nunca versionar)
+*.pem
+*.key
+id_ed25519
+id_ed25519.pub
+id_ecdsa
+id_ecdsa.pub
+*oauth*
+*token*.json
+*secret*
+!/src/aihub/secret_store.py
+*.dpapi
+*credential*
+
+# Relatórios privados ou brutos não sanitizados
+reports/private/
+reports/raw/
+reports/*.private.*
+
+# Artefatos Python / Testes / Notebooks de saída
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+colab/*_output.ipynb
+
+# Arquivos temporários do SO / IDE
+Thumbs.db
+Desktop.ini
+nul
+.DS_Store
+*.jks
+*.keystore
+.gradle/
+android/local.properties
+
+# Relatórios de uso individuais
+/reports/

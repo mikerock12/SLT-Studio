@@ -1,0 +1,336 @@
+[
+  {
+    "id": "Tongyi-MAI/Z-Image-Turbo",
+    "name": "Z-Image Turbo · 6B",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+    "revision_digest": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+    "license": "Apache-2.0",
+    "download_size_gb": 32.83,
+    "min_free_vram_gib": 12,
+    "quantization": "BF16 ou FP16 por etapas",
+    "tested_state": "Texto para imagem validado na Tesla T4 · 1024 × 1024",
+    "note": "Nove passos por padrão. Aceita imagem de referência.",
+    "defaults": {
+      "steps": 9,
+      "cfg": 0,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "ZImagePipeline",
+    "reference": {
+      "pipeline": "ZImageImg2ImgPipeline",
+      "strength": true,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "black-forest-labs/FLUX.2-klein-4B",
+    "name": "FLUX.2 Klein · 4B",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+    "revision_digest": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
+    "license": "Apache-2.0",
+    "download_size_gb": 15.96,
+    "min_free_vram_gib": 13,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Versão destilada, quatro passos.",
+    "defaults": {
+      "steps": 4,
+      "cfg": 1,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "Flux2KleinPipeline",
+    "reference": {
+      "pipeline": "Flux2KleinPipeline",
+      "strength": false,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "Qwen/Qwen-Image-2.1",
+    "name": "Qwen-Image 2.1",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/Qwen/Qwen-Image-2.1",
+    "revision_digest": "d26bb61231c349cf6b7896fa83353113880e1ba3",
+    "license": "Qwen Research",
+    "download_size_gb": 33.12,
+    "min_free_vram_gib": 18,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Uso em pesquisa. Geração por descrição.",
+    "defaults": {
+      "steps": 40,
+      "cfg": 4,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "QwenImage21Pipeline",
+    "reference": {
+      "pipeline": "QwenImage21Pipeline",
+      "strength": false,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "black-forest-labs/FLUX.1-dev",
+    "name": "FLUX.1 Dev",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/black-forest-labs/FLUX.1-dev",
+    "revision_digest": "45d95c497444bbaebe766e1528792fc9158c0c3a",
+    "license": "FLUX.1 Dev Non-Commercial",
+    "download_size_gb": 33.74,
+    "min_free_vram_gib": 16,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Requer acesso autorizado ao modelo no Hugging Face.",
+    "defaults": {
+      "steps": 28,
+      "cfg": 3.5,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "FluxPipeline",
+    "gated": true,
+    "reference": {
+      "pipeline": "FluxImg2ImgPipeline",
+      "strength": true,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "black-forest-labs/FLUX.1-schnell",
+    "name": "FLUX.1 Schnell",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+    "revision_digest": "169573f54945f633efbe126a40a5676b4228363c",
+    "license": "Apache-2.0",
+    "download_size_gb": 33.72,
+    "min_free_vram_gib": 14,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Requer acesso autorizado ao modelo no Hugging Face.",
+    "defaults": {
+      "steps": 4,
+      "cfg": 1,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "FluxPipeline",
+    "gated": true,
+    "reference": {
+      "pipeline": "FluxImg2ImgPipeline",
+      "strength": true,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "stabilityai/stable-diffusion-xl-base-1.0",
+    "name": "SDXL Base 1.0",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+    "revision_digest": "462165984030d82259a11f4367a4eed129e94a7b",
+    "license": "CreativeML Open RAIL++-M",
+    "download_size_gb": 7.11,
+    "min_free_vram_gib": 8,
+    "quantization": "FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "SDXL Base com pesos FP16.",
+    "defaults": {
+      "steps": 28,
+      "cfg": 6.5,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "StableDiffusionXLPipeline",
+    "reference": {
+      "pipeline": "StableDiffusionXLImg2ImgPipeline",
+      "strength": true,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "RunDiffusion/Juggernaut-XL-v9",
+    "name": "Juggernaut XL v9 (sem filtro)",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9",
+    "revision_digest": "cf419233522daa0b9ea36c3aff98fa2cab1fb0fb",
+    "license": "CreativeML Open RAIL-M",
+    "download_size_gb": 6.94,
+    "min_free_vram_gib": 8,
+    "quantization": "FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Uncensored. SDXL fotográfico sem filtro de segurança. Sem imagem de referência; o Studio bloqueia pedidos que envolvam menores.",
+    "defaults": {
+      "steps": 30,
+      "cfg": 5.5,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "StableDiffusionXLPipeline",
+    "adult": true
+  },
+  {
+    "id": "Qwen/Qwen-Image",
+    "name": "Qwen-Image",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/Qwen/Qwen-Image",
+    "revision_digest": "75e0b4be04f60ec59a75f475837eced720f823b6",
+    "license": "Apache-2.0",
+    "download_size_gb": 57.7,
+    "min_free_vram_gib": 32,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Exige bastante RAM e disco.",
+    "defaults": {
+      "steps": 40,
+      "cfg": 4,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "QwenImagePipeline",
+    "reference": {
+      "pipeline": "QwenImageImg2ImgPipeline",
+      "strength": true,
+      "first_frame": false
+    }
+  },
+  {
+    "id": "Wan-AI/Wan2.2-TI2V-5B",
+    "name": "Wan 2.2 TI2V · 5B",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+    "revision_digest": "b8fff7315c768468a5333511427288870b2e9635",
+    "license": "Apache-2.0",
+    "download_size_gb": 34.18,
+    "min_free_vram_gib": 18,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Geração de vídeo por descrição.",
+    "defaults": {
+      "steps": 30,
+      "cfg": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 42,
+      "frames": 33,
+      "fps": 24
+    },
+    "pipeline": "WanPipeline",
+    "repo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+    "reference": {
+      "pipeline": "WanImageToVideoPipeline",
+      "strength": false,
+      "first_frame": true
+    }
+  },
+  {
+    "id": "tencent/HunyuanVideo-1.5",
+    "name": "HunyuanVideo 1.5 · 480p",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/tencent/HunyuanVideo-1.5",
+    "revision_digest": "286be7ce72277246578a3e3cc2487e95ddae5bcf",
+    "license": "Tencent Hunyuan Community",
+    "download_size_gb": 53.37,
+    "min_free_vram_gib": 14,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Versão 480p para texto e vídeo.",
+    "defaults": {
+      "steps": 30,
+      "cfg": 6,
+      "width": 848,
+      "height": 480,
+      "seed": 42,
+      "frames": 33,
+      "fps": 24
+    },
+    "pipeline": "HunyuanVideo15Pipeline",
+    "repo": "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v"
+  },
+  {
+    "id": "Wan-AI/Wan2.2-T2V-A14B",
+    "name": "Wan 2.2 A14B · T2V",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B",
+    "revision_digest": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+    "license": "Apache-2.0",
+    "download_size_gb": 126.18,
+    "min_free_vram_gib": 21,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Dois especialistas. Exige bastante RAM e disco.",
+    "defaults": {
+      "steps": 30,
+      "cfg": 3.5,
+      "width": 832,
+      "height": 480,
+      "seed": 42,
+      "frames": 33,
+      "fps": 16
+    },
+    "pipeline": "WanPipeline",
+    "repo": "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
+  },
+  {
+    "id": "zai-org/CogVideoX-2b",
+    "name": "CogVideoX · 2B",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/zai-org/CogVideoX-2b",
+    "revision_digest": "1137dacfc2c9c012bed6a0793f4ecf2ca8e7ba01",
+    "license": "Apache-2.0",
+    "download_size_gb": 13.77,
+    "min_free_vram_gib": 10,
+    "quantization": "FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Clipes de 49 quadros.",
+    "defaults": {
+      "steps": 50,
+      "cfg": 6,
+      "width": 720,
+      "height": 480,
+      "seed": 42,
+      "frames": 49,
+      "fps": 8
+    },
+    "pipeline": "CogVideoXPipeline"
+  },
+  {
+    "id": "Lightricks/LTX-Video",
+    "name": "LTX-Video · 2B v0.9.5",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Lightricks/LTX-Video",
+    "revision_digest": "8984fa25007f376c1a299016d0957a37a2f797bb",
+    "license": "LTX-Video 2B v0.9.5 License",
+    "download_size_gb": 28.42,
+    "min_free_vram_gib": 10,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Não testado",
+    "note": "Clipes curtos com LTX.",
+    "defaults": {
+      "steps": 30,
+      "cfg": 3,
+      "width": 768,
+      "height": 512,
+      "seed": 42,
+      "frames": 49,
+      "fps": 24
+    },
+    "pipeline": "LTXPipeline",
+    "reference": {
+      "pipeline": "LTXImageToVideoPipeline",
+      "strength": false,
+      "first_frame": true
+    }
+  }
+]

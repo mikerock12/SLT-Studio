@@ -1,0 +1,187 @@
+version: 1
+security_defaults:
+  restricted_mode: true
+  auto_approve_destructive: false
+  run_as_admin: false
+  expose_hub_credentials: false
+  require_fixture_before_real_repos: true
+  protected_repositories:
+    - "Tonal Hub"
+    - "Converter"
+    - "ConverterSmellsLikeTech"
+    - "SmellsLikeTechConverter"
+    - "SLT Gestão"
+    - "SLT Disk Manager"
+    - "SLT Disk Manager Repositorio"
+
+agents:
+  opencode:
+    priority: "P0"
+    display_name: "OpenCode"
+    license: "MIT"
+    official_url: "https://opencode.ai/docs/providers/"
+    install_method: "npm_prefix_d_drive"
+    package_name: "opencode-ai"
+    binary_candidates:
+      - "D:/SLT-Studio/tools/npm-global/opencode.cmd"
+      - "D:/SLT-Studio/tools/bin/opencode.exe"
+      - "opencode"
+    protocol: "openai_compatible"
+    profile_dir: "D:/SLT-Studio/state/agents/opencode"
+    preserve_global_config: true
+    notes: "Agente primário para edição/terminal; usa config isolado em D:\\SLT-Studio\\state\\agents\\opencode."
+
+  codex:
+    priority: "P0"
+    display_name: "Codex CLI"
+    license: "Apache-2.0"
+    official_url: "https://github.com/openai/codex"
+    install_method: "existing_host_binary"
+    package_name: "@openai/codex"
+    binary_candidates:
+      - "%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe"
+      - "codex"
+    protocol: "responses_or_ollama"
+    profile_dir: "D:/SLT-Studio/state/agents/codex"
+    preserve_global_config: true
+    forbid_dangerous_bypass: true
+    notes: >
+      Mantém intacta a instalação global e assinatura cloud do usuário.
+      Usa CODEX_HOME isolado ou perfil separado apontando para o gateway loopback do Hub,
+      sem fallback silencioso para cota cloud.
+
+  aider:
+    priority: "P1"
+    display_name: "Aider"
+    license: "Apache-2.0"
+    official_url: "https://aider.chat/"
+    install_method: "uv_tool_d_drive"
+    package_name: "aider-chat"
+    binary_candidates:
+      - "D:/SLT-Studio/tools/bin/aider.exe"
+      - "aider"
+    protocol: "openai_compatible"
+    profile_dir: "D:/SLT-Studio/state/agents/aider"
+    preserve_global_config: true
+    notes: "Instalado em ambiente uv tool isolado em D:\\SLT-Studio\\tools; integração Git nativa com revisão de diff."
+
+  goose:
+    priority: "P1"
+    display_name: "Goose"
+    license: "Apache-2.0"
+    official_url: "https://github.com/aaif-goose/goose"
+    install_method: "github_release_d_drive"
+    package_name: "aaif-goose/goose"
+    binary_candidates:
+      - "D:/SLT-Studio/tools/goose/goose.exe"
+      - "D:/SLT-Studio/tools/bin/goose.exe"
+      - "goose"
+    protocol: "openai_compatible"
+    profile_dir: "D:/SLT-Studio/state/agents/goose"
+    preserve_global_config: true
+    notes: "Release oficial Windows CLI armazenada em D:\\SLT-Studio\\tools\\goose com extensões mínimas."
+
+  cline:
+    priority: "P1"
+    display_name: "Cline (VS Code)"
+    license: "Apache-2.0"
+    official_url: "https://github.com/cline/cline"
+    install_method: "vscode_extension_d_drive"
+    package_name: "saoudrizwan.claude-dev"
+    binary_candidates:
+      - "%LOCALAPPDATA%/Programs/Microsoft VS Code/bin/code.cmd"
+      - "code"
+    protocol: "openai_compatible"
+    profile_dir: "D:/SLT-Studio/state/agents/cline"
+    preserve_global_config: true
+    notes: >
+      Extensão oficial instalada em diretório de extensões dedicado no disco D:
+      (--extensions-dir D:\SLT-Studio\tools\vscode-extensions) ou perfil de workspace,
+      sem alterar o perfil padrão global do VS Code sem consentimento.
+
+  openhands:
+    priority: "P2"
+    display_name: "OpenHands"
+    license: "MIT"
+    official_url: "https://github.com/OpenHands/OpenHands"
+    install_method: "requires_wsl2_or_docker_approval"
+    package_name: "openhands-ai"
+    binary_candidates:
+      - "D:/SLT-Studio/tools/bin/openhands.exe"
+      - "openhands"
+    protocol: "openai_compatible"
+    profile_dir: "D:/SLT-Studio/state/agents/openhands"
+    preserve_global_config: true
+    notes: >
+      Requer WSL2/Docker para sandbox seguro; host atual não possui distribuição WSL2 nem Docker ativos.
+      Marcado como bloqueado até autorização explícita para instalar WSL2/Docker.
+
+  # --- Agentes pagos com login próprio: o Studio só abre o programa oficial na pasta do
+  # projeto. O login (assinatura ou chave) acontece dentro de cada um; o Studio não lê,
+  # não copia nem reutiliza esse login no próprio chat (os termos da Anthropic e do
+  # Google proíbem usar o login de assinatura em apps de terceiros).
+  claude:
+    priority: "P1"
+    display_name: "Claude Code (login próprio)"
+    license: "Proprietário (Anthropic)"
+    official_url: "https://code.claude.com/docs"
+    install_method: "official_installer_user"
+    package_name: "claude"
+    binary_candidates:
+      - "%USERPROFILE%/.local/bin/claude.exe"
+      - "claude"
+    protocol: "own_login"
+    profile_dir: "D:/SLT-Studio/state/agents/claude"
+    notes: "Abre o binário oficial sem modificação; login com a conta Claude ou chave da própria pessoa."
+
+  gemini:
+    priority: "P1"
+    display_name: "Gemini CLI (login próprio)"
+    license: "Apache-2.0"
+    official_url: "https://github.com/google-gemini/gemini-cli"
+    install_method: "npm_user"
+    package_name: "@google/gemini-cli"
+    binary_candidates:
+      - "gemini"
+    protocol: "own_login"
+    profile_dir: "D:/SLT-Studio/state/agents/gemini"
+    notes: "Login com a conta Google ou chave da API Gemini, dentro do próprio Gemini CLI."
+
+  kimi:
+    priority: "P2"
+    display_name: "Kimi Code (login próprio)"
+    license: "Ver termos da Moonshot AI"
+    official_url: "https://www.kimi.com/code"
+    install_method: "official_installer_user"
+    package_name: "kimi"
+    binary_candidates:
+      - "kimi"
+    protocol: "own_login"
+    profile_dir: "D:/SLT-Studio/state/agents/kimi"
+    notes: "Login feito no próprio Kimi Code."
+
+  grok:
+    priority: "P2"
+    display_name: "Grok Build CLI (login próprio)"
+    license: "Ver termos da xAI"
+    official_url: "https://x.ai/"
+    install_method: "official_installer_user"
+    package_name: "grok"
+    binary_candidates:
+      - "grok"
+    protocol: "own_login"
+    profile_dir: "D:/SLT-Studio/state/agents/grok"
+    notes: "Login feito no próprio Grok Build CLI."
+
+  antigravity:
+    priority: "P2"
+    display_name: "Antigravity CLI (login próprio)"
+    license: "Ver termos do Google"
+    official_url: "https://antigravity.google/"
+    install_method: "official_installer_user"
+    package_name: "agy"
+    binary_candidates:
+      - "agy"
+    protocol: "own_login"
+    profile_dir: "D:/SLT-Studio/state/agents/antigravity"
+    notes: "Login com a conta Google dentro do próprio Antigravity."

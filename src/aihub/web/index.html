@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="__CSRF_TOKEN__" />
+  <title>Smells Like Tech AI Hub Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- BARRA SUPERIOR: CONEXÃO COLAB, GPU, CONFIG REMOTA, MODELO E SALDO CCU -->
+  <header class="studio-topbar">
+    <div class="brand-cluster">
+      <svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true">
+       <path stroke="#38bdf8" stroke-width="7" fill="none" d="M50 17 32 7 10 20V44L32 57 54 44V31H28"/>
+       <circle cx="26" cy="31" r="8" fill="#34d399"/>
+      </svg>
+      <div class="logo-dot" id="conn-dot"></div>
+      <div>
+        <div class="brand-title">Smells Like Tech <span class="accent">AI Hub Studio</span></div>
+        <div class="brand-sub" id="conn-subtitle">Verificando conexão…</div>
+      </div>
+    </div>
+
+    <div class="drag-area" title="Arrastar janela"></div>
+    <div class="machine-bar">
+      <div class="ctrl-group">
+        <label>GPU do Colab</label>
+        <select id="sel-gpu" title="Selecione a placa de vídeo remota">
+          <option value="T4">NVIDIA T4 · 15 GiB</option>
+          <option value="L4" selected>NVIDIA L4 · 22,5 GiB</option>
+          <option value="A100">NVIDIA A100 · 40 GiB</option>
+          <option value="G4">NVIDIA G4 · 24 GiB</option>
+          <option value="H100">NVIDIA H100 · 80 GiB</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <label>PC Remoto / Contexto</label>
+        <div class="inline-pair">
+          <select id="sel-shape" title="Memória RAM da VM">
+            <option value="standard">RAM Padrão</option>
+            <option value="high_mem">High-RAM (+Mem)</option>
+          </select>
+          <select id="sel-ctx" title="Janela de contexto segura">
+            <option value="8192">8k ctx</option>
+            <option value="16384" selected>16k ctx</option>
+            <option value="32768">32k ctx</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ctrl-group model-ctrl">
+        <label for="sel-model">Modelo <span id="compat-badge" class="compat-ok">Compatível</span></label>
+        <select id="sel-model" title="Selecione o modelo de IA"></select>
+      </div>
+
+      <button class="btn" id="open-models" title="Catálogo e ajustes por modelo">Ajustes</button>
+      <button class="btn" id="open-engines" title="Onde o modelo roda: Colab (padrão), este PC, servidor próprio ou API">Onde rodar</button>
+      <button class="btn" id="open-about" title="Versão e atualização">Sobre</button>
+      <div class="machine-actions">
+        <button id="btn-connect-colab" class="btn btn-primary">Conectar e baixar</button>
+        <button id="btn-switch-model" class="btn btn-secondary hidden" title="Trocar modelo na GPU já conectada">Ativar modelo</button>
+        <button id="btn-disconnect-colab" class="btn btn-warning hidden">Desconectar</button>
+      </div>
+    </div>
+
+    <div class="ccu-cluster">
+      <button id="btn-colab-account" class="btn btn-xs btn-secondary" title="Conta do Google Colab usada pelo Studio">Entrar no Colab</button>
+      <div class="ccu-readout" id="ccu-box" title="Clique em Atualizar para consultar saldo oficial no Google Colab">
+        <div class="ccu-main"><span id="val-balance">—</span> <small>CCU</small></div>
+        <div class="ccu-est" id="val-est-burn">Sem leitura</div>
+      </div>
+      <button id="btn-refresh-ccu" class="btn btn-icon" title="Atualizar saldo oficial sem alocar GPU">🔄</button>
+      <button id="btn-toggle-inspector" class="btn btn-icon" title="Mostrar/ocultar painel lateral direito">◫</button>
+      <button id="btn-emergency" class="btn btn-danger" title="Parada imediata de qualquer VM do AI Hub">🛑 Emergência</button>
+    </div>
+    <div id="window-buttons" class="hidden">
+      <button aria-label="Minimizar" data-win="min">—</button>
+      <button aria-label="Maximizar ou restaurar" data-win="toggle">□</button>
+      <button aria-label="Fechar" data-win="close">×</button>
+    </div>
+  </header>
+
+  <div id="toast-banner" class="toast hidden"></div>
+
+  <!-- LAYOUT 3 PAINÉIS ESTILO ANTIGRAVITY / CLAUDE CODE / CODEX -->
+  <div class="studio-body">
+    <!-- PAINEL ESQUERDO: PROJETOS, CONVERSAS, INTEGRAÇÕES, ORÇAMENTO -->
+    <aside class="sidebar-left">
+      <nav class="side-tabs">
+        <button class="side-tab active" data-tab="tab-project">📁 Projeto</button>
+        <button class="side-tab" data-tab="tab-threads">💬 Chats</button>
+        <button class="side-tab" data-tab="tab-integrations">🔌 Vínculos</button>
+        <button class="side-tab" data-tab="tab-budget">📊 CCUs</button>
+      </nav>
+
+      <!-- ABA 1: PROJETO LOCAL & ARQUIVOS -->
+      <div id="tab-project" class="side-pane active">
+        <div class="pane-section">
+          <div class="row-between">
+            <span class="section-label">PROJETO LOCAL ATIVO</span>
+            <button id="btn-pick-folder" class="btn btn-xs btn-secondary">📂 Escolher Pasta...</button>
+          </div>
+          <select id="sel-project" class="full-width mt-6"></select>
+          <div id="active-ws-path" class="ws-path-chip">D:\SLT-Studio\tests\fixtures\sample_workspace</div>
+        </div>
+
+        <div class="pane-section">
+          <span class="section-label">ABRIR EM AGENTE EXTERNO (1 CLIQUE)</span>
+          <div class="agent-pills">
+            <button class="chip-btn" data-launch-agent="opencode">OpenCode</button>
+            <button class="chip-btn" data-launch-agent="codex">Codex CLI</button>
+            <button class="chip-btn" data-launch-agent="aider">Aider</button>
+            <button class="chip-btn" data-launch-agent="cline">VS Code + Cline</button>
+          </div>
+        </div>
+
+        <div class="pane-section flex-fill">
+          <div class="row-between">
+            <span class="section-label">ARQUIVOS DO PROJETO</span>
+            <button id="btn-reload-files" class="btn btn-xs">↻</button>
+          </div>
+          <input type="text" id="inp-file-filter" class="full-width mt-6" placeholder="Filtrar arquivos..." />
+          <div id="file-tree" class="file-tree"></div>
+        </div>
+      </div>
+
+      <!-- ABA 2: HISTÓRICO DE CONVERSAS -->
+      <div id="tab-threads" class="side-pane">
+        <div class="pane-section">
+          <button id="btn-new-thread" class="btn btn-primary full-width">+ Novo chat</button>
+          <button id="btn-new-private" class="btn full-width mt-6">🔒 Novo chat privado</button>
+        </div>
+        <section id="studio-jobs" class="pane-section" hidden aria-label="Trabalhos"></section>
+        <div id="threads-list" class="threads-list"></div>
+      </div>
+
+      <!-- ABA 3: INTEGRAÇÕES (GITHUB, GOOGLE DRIVE, CLOUDFLARE, COLAB) -->
+      <div id="tab-integrations" class="side-pane">
+        <div class="pane-section scroll-y">
+          <div class="int-card" id="mobile-card">
+            <div class="row-between">
+              <strong>📱 Celular (Android)</strong>
+              <span id="mobile-badge" class="pill pill-neutral">Desligado</span>
+            </div>
+            <p class="int-desc" id="mobile-desc">Controle o Studio pelo app no celular, só na rede local (HTTPS). O painel do PC continua fechado para a rede.</p>
+            <div class="btn-wrap">
+              <button id="btn-mobile-toggle" class="btn btn-xs btn-secondary">Ligar ponte</button>
+              <button id="btn-mobile-code" class="btn btn-xs hidden">Parear celular</button>
+            </div>
+            <div id="mobile-pair" class="mobile-pair hidden" aria-live="polite">
+              <small>No app, informe o endereço e o código:</small>
+              <div class="mobile-address" id="mobile-address"></div>
+              <div class="mobile-code" id="mobile-code"></div>
+              <small id="mobile-expiry"></small>
+              <small>Certificado do PC: <code id="mobile-fp"></code></small>
+            </div>
+            <ul id="mobile-devices" class="mobile-devices"></ul>
+          </div>
+          <div class="int-card">
+            <div class="row-between">
+              <strong>☁️ Google Colab (CCUs)</strong>
+              <span id="int-colab-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc" id="int-colab-desc">Gerencia GPUs remotas e saldo oficial de CCUs.</p>
+            <div class="btn-wrap">
+              <button id="btn-open-colab-web" class="btn btn-xs btn-secondary">Abrir Sessão no Navegador</button>
+              <button class="btn btn-xs" id="btn-int-colab-account">Conta do Colab</button>
+            </div>
+          </div>
+
+          <div class="int-card" id="sync-card">
+            <div class="row-between">
+              <strong>🔄 PC e celular juntos</strong>
+              <span id="sync-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc">Com a mesma conta Google, o PC e o app do celular veem se o outro está ligado e os trabalhos de cada um, e podem parar ou mudar esses trabalhos, mesmo fora de casa. O login usa a identidade e o e-mail da conta. A pasta oculta do Studio no Drive recebe estado, saldo, modelos, códigos dos chats, progresso e pedidos enviados pelo celular, incluindo as mensagens.</p>
+            <div class="btn-wrap">
+              <button id="btn-google-login" class="btn btn-xs btn-secondary">Entrar com Google</button>
+              <button id="btn-google-logout" class="btn btn-xs hidden">Sair</button>
+              <label class="small-note"><input type="checkbox" id="sync-enabled"> Sincronizar</label>
+            </div>
+            <div id="google-code" class="mobile-pair hidden" aria-live="polite"></div>
+            <div id="sync-phone" class="small-note"></div>
+          </div>
+          <div class="int-card" id="memory-card">
+            <div class="row-between">
+              <strong>🧠 ai-memory (Fábio Akita)</strong>
+              <span id="memory-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc">Memória compartilhada entre Claude Code, Codex, Gemini CLI, OpenCode e outros, em vários projetos ao mesmo tempo. Código aberto (MIT). No Windows nativo ainda é experimental.</p>
+            <div class="btn-wrap">
+              <button id="btn-memory-install" class="btn btn-xs btn-secondary">Instalar</button>
+              <button id="btn-memory-setup" class="btn btn-xs">Configurar agentes</button>
+              <label class="small-note"><input type="checkbox" id="memory-enabled"> Usar nos agentes e no chat</label>
+            </div>
+          </div>
+          <div class="int-card">
+            <div class="row-between">
+              <strong>🐙 GitHub</strong>
+              <span id="int-gh-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc" id="int-gh-desc">Clone repositórios para a pasta de projetos e gerencie branches/PRs.</p>
+            <div class="btn-wrap">
+              <button id="btn-gh-repos" class="btn btn-xs btn-secondary">Listar & Clonar Repos</button>
+              <button class="btn btn-xs" data-auth-provider="github">Vincular GitHub</button>
+            </div>
+            <div id="gh-repos-box" class="repos-box hidden"></div>
+          </div>
+
+          <div class="int-card">
+            <div class="row-between">
+              <strong>📁 Google Drive</strong>
+              <span id="int-gd-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc" id="int-gd-desc">Acesso à pasta local do Google Drive ou montagem em /content/drive na VM.</p>
+            <div class="btn-wrap">
+              <button class="btn btn-xs btn-secondary" data-auth-provider="gdrive_open_local">Abrir pasta do Drive</button>
+              <button class="btn btn-xs" data-auth-provider="gdrive_colab_mount">Montar na VM Colab</button>
+            </div>
+          </div>
+
+          <div class="int-card">
+            <div class="row-between">
+              <strong>🟠 Cloudflare (Wrangler)</strong>
+              <span id="int-cf-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc" id="int-cf-desc">Deploy de projetos locais Workers/Pages (isolado em D:).</p>
+            <div class="btn-wrap">
+              <button class="btn btn-xs btn-secondary" data-auth-provider="cloudflare">Vincular Cloudflare (OAuth)</button>
+            </div>
+          </div>
+
+          <div class="int-card">
+            <div class="row-between">
+              <strong>🔥 Firebase CLI</strong>
+              <span id="int-fb-badge" class="pill pill-neutral">...</span>
+            </div>
+            <p class="int-desc">Reutilizado da instalação local para projetos web/mobile.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ABA 4: DETALHES DE CCUs, SIMULADOR E EXPORTAÇÃO -->
+      <div id="tab-budget" class="side-pane">
+        <div class="pane-section scroll-y">
+          <div class="kv-box" id="budget-details-box"></div>
+
+          <div class="int-card mt-10">
+            <strong>Simulador de Custo (Sem Alocar GPU)</strong>
+            <div class="inline-pair mt-6">
+              <input type="number" id="inp-sim-min" value="45" min="5" max="240" title="Minutos" />
+              <button id="btn-simulate" class="btn btn-xs btn-secondary">Simular</button>
+            </div>
+            <div id="plan-output" class="small-note mt-6"></div>
+          </div>
+
+          <div class="int-card mt-10">
+            <strong>Consumo Diário (14 dias)</strong>
+            <div id="daily-chart" class="mini-chart mt-6"></div>
+          </div>
+
+          <div class="int-card mt-10">
+            <strong>Auditoria Sanitizada</strong>
+            <div class="btn-wrap mt-6">
+              <a href="/api/export/csv" class="btn btn-xs btn-secondary">Exportar CSV</a>
+              <a href="/api/export/json" target="_blank" class="btn btn-xs btn-secondary">Exportar JSON</a>
+            </div>
+          </div>
+
+          <details class="mt-10 small-note">
+            <summary>Modo Manual Conservador</summary>
+            <div class="inline-pair mt-6">
+              <input type="number" id="inp-manual-bal" step="0.01" placeholder="Saldo CCU" />
+              <button id="btn-manual-save" class="btn btn-xs">Salvar</button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </aside>
+
+    <!-- PALCO CENTRAL: CHAT AGÊNTICO DE ENGENHARIA DE SOFTWARE -->
+    <main class="stage-center">
+      <div class="stage-header">
+        <div>
+          <span class="stage-thread-title" id="lbl-thread-title">Nova Conversa</span>
+          <span class="stage-ws-badge" id="lbl-stage-ws">📁 sample_workspace</span>
+        </div>
+        <div class="stage-meta">
+          <span id="lbl-active-engine" class="pill pill-neutral">GPU desconectada</span>
+          <button id="btn-save-private" class="btn btn-xs hidden">Salvar chat</button>
+          <button id="btn-new-thread-top" class="btn btn-xs btn-secondary">+ Novo Chat</button>
+        </div>
+      </div>
+
+      <div id="connection-banner" class="conn-banner conn-banner-off">
+        <span id="connection-banner-icon">⚪</span>
+        <span id="connection-banner-text"><strong>DESCONECTADO DO GOOGLE COLAB</strong> — Nenhuma máquina remota ativa (0,00 CCU/h). Escolha a GPU e o modelo acima e clique em <strong>Conectar e baixar</strong>.</span>
+      </div>
+
+      <!-- PAINEL DE BARRA DE PROGRESSO EM TEMPO REAL (CONEXÃO + DOWNLOAD DO MODELO + ETA) -->
+      <div id="live-progress-card" class="progress-panel hidden">
+        <div class="progress-top-row">
+          <div>
+            <div class="progress-title" id="prog-title">🔵 Conectando à Máquina Remota do Google Colab...</div>
+            <div class="progress-detail" id="prog-detail">Iniciando verificação de saldo...</div>
+          </div>
+          <div class="progress-pct-big" id="prog-pct">0%</div>
+        </div>
+
+        <div class="progress-track">
+          <div class="progress-fill" id="prog-fill" style="width: 0%"></div>
+        </div>
+
+        <div class="progress-metrics-row">
+          <span id="prog-elapsed">⏱️ Decorrido: 00:00</span>
+          <span id="prog-eta">⏳ Tempo estimado restante: calculando...</span>
+          <span id="prog-bytes">📦 Download: aguardando</span>
+          <span id="prog-speed">🚀 Velocidade: —</span>
+        </div>
+
+        <div id="prog-steps" class="progress-steps-grid"></div>
+
+        <div class="row-end mt-10">
+          <div id="drive-help" class="hidden" style="flex:1">
+            <small>Use a mesma conta Google do Colab (Google AI Pro). Se o Chrome abrir outra conta, troque de conta na página ou cole o link numa janela anônima. Depois clique em Já autorizei.</small>
+          </div>
+          <button type="button" id="btn-drive-open" class="btn hidden">Abrir autorização</button>
+          <button type="button" id="btn-drive-copy" class="btn hidden">Copiar link</button>
+          <button type="button" id="btn-drive-retry" class="btn btn-primary hidden">Tentar de novo</button>
+          <button type="button" id="btn-drive-skip" class="btn hidden">Continuar sem cache</button>
+          <button type="button" id="btn-drive-confirm" class="btn btn-primary hidden">Já autorizei</button>
+          <button id="btn-cancel-connect" class="btn btn-xs btn-danger">✕ Cancelar Conexão e Liberar GPU</button>
+        </div>
+      </div>
+
+      <div id="chat-messages" class="chat-stream">
+        <div class="welcome-hero">
+          <h2>Bem-vindo ao Smells Like Tech AI Hub Studio</h2>
+          <p>Trabalhe nos seus projetos locais com ferramentas reais de leitura, busca, edição com revisão visual de Diff e execução aprovada, usando as GPUs do Google Colab.</p>
+          <div class="prompt-chips">
+            <button class="prompt-chip" data-prompt="Liste os arquivos deste projeto e resuma a arquitetura principal.">🔍 Mapear arquitetura do projeto</button>
+            <button class="prompt-chip" data-prompt="Inspecione o código deste projeto, procure possíveis bugs ou melhorias e proponha um diff.">🐛 Revisar código e propor melhorias</button>
+            <button class="prompt-chip" data-prompt="Verifique o git status e o git diff atual deste projeto e resuma as alterações.">🌿 Revisar Git Status & Diff</button>
+            <button class="prompt-chip" data-prompt="Verifique os testes existentes neste projeto e proponha o comando para executá-los.">🧪 Verificar e rodar testes</button>
+          </div>
+        </div>
+      </div>
+
+      <section id="hf-access" class="hf-access" hidden aria-live="polite">
+        <div class="hf-head"><strong>Acesso no Hugging Face</strong> <span id="hf-state" class="hf-state"></span></div>
+        <small id="hf-message"></small>
+        <small id="hf-license"></small>
+        <div class="hf-actions">
+          <button type="button" class="btn btn-secondary" id="hf-open-model" title="Abre a página oficial do modelo no navegador">1 · Aceitar licença</button>
+          <button type="button" class="btn btn-secondary" id="hf-open-tokens" title="Crie um token do tipo Read">2 · Criar token de leitura</button>
+          <input type="password" id="hf-token" placeholder="3 · Cole o token hf_…" autocomplete="off" spellcheck="false" maxlength="120">
+          <button type="button" class="btn btn-primary" id="hf-save">Salvar</button>
+          <button type="button" class="btn" id="hf-check">Verificar acesso</button>
+          <button type="button" class="btn btn-xs btn-danger" id="hf-remove">Remover token</button>
+        </div>
+      </section>
+
+      <form id="chat-form" class="chat-composer">
+        <input id="chat-file" type="file" hidden>
+        <div id="attachment" hidden>
+          <img id="attachment-preview" alt="Prévia da referência" hidden>
+          <span id="attachment-name"></span>
+          <fieldset id="reference-control" class="reference-modes">
+            <legend>Uso da referência</legend>
+            <label title="Mantém a pessoa ou o sujeito e muda cenário, roupa e outros detalhes descritos."><input type="radio" name="reference-mode" value="preserve" checked> Preservar a pessoa</label>
+            <label title="Usa a pessoa ou a imagem como inspiração para uma nova composição, no mesmo cenário ou em outro."><input type="radio" name="reference-mode" value="reinterpret"> Nova composição</label>
+          </fieldset>
+          <button type="button" class="btn btn-secondary" id="remove-attachment">Remover</button>
+        </div>
+        <div id="composer-error" role="alert"></div>
+        <textarea id="inp-chat" autocomplete="off" spellcheck="false" rows="3" placeholder="Peça para explorar arquivos, explicar código, criar funcionalidades ou propor edições com Diff... (Enter envia, Shift+Enter quebra linha)"></textarea>
+        <div class="composer-footer">
+          <button type="button" class="btn btn-secondary" id="attach-file">📎 Anexar</button>
+          <span class="small-note" id="composer-hint">Leituras são automáticas. Edições e comandos exigem aprovação.</span>
+          <div class="btn-wrap">
+            <button type="button" id="btn-cancel-chat" class="btn btn-danger hidden">⏹️ Parar e Salvar</button>
+            <button type="submit" id="btn-send-chat" class="btn btn-primary">Enviar ↵</button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <!-- PAINEL DIREITO: EDITOR DE CÓDIGO, GIT DIFF E TELEMETRIA DA VM COLAB -->
+    <aside class="inspector-right" id="inspector-pane">
+      <nav class="side-tabs">
+        <button class="insp-tab active" data-itab="itab-code">📝 Código</button>
+        <button class="insp-tab" data-itab="itab-git">🌿 Git Diff</button>
+        <button class="insp-tab" data-itab="itab-vm">🖥️ Máquina Colab</button>
+      </nav>
+
+      <!-- INSPECTOR 1: ARQUIVO ABERTO -->
+      <div id="itab-code" class="insp-pane active">
+        <div class="pane-toolbar">
+          <span id="lbl-open-file" class="mono-small">Nenhum arquivo selecionado</span>
+          <div class="btn-wrap">
+            <button id="btn-ask-file" class="btn btn-xs btn-secondary" disabled>📎 Perguntar no Chat</button>
+            <button id="btn-save-file" class="btn btn-xs btn-primary" disabled>💾 Salvar</button>
+          </div>
+        </div>
+        <textarea id="code-editor" class="code-editor" spellcheck="false" placeholder="Clique em qualquer arquivo na árvore à esquerda para visualizar ou editar aqui..."></textarea>
+      </div>
+
+      <!-- INSPECTOR 2: GIT STATUS & DIFF -->
+      <div id="itab-git" class="insp-pane">
+        <div class="pane-toolbar">
+          <span id="lbl-git-branch" class="pill pill-info">branch: -</span>
+          <button id="btn-refresh-git" class="btn btn-xs btn-secondary">🔄 Atualizar Git</button>
+        </div>
+        <div id="git-status-box" class="mono-box"></div>
+        <div id="git-diff-box" class="diff-viewer flex-fill"></div>
+      </div>
+
+      <!-- INSPECTOR 3: TELEMETRIA AO VIVO DA VM COLAB & LOGS -->
+      <div id="itab-vm" class="insp-pane">
+        <div class="pane-toolbar">
+          <strong>Recursos da Máquina Remota</strong>
+          <button id="btn-probe-vm" class="btn btn-xs btn-secondary">🔄 Ler GPU Agora</button>
+        </div>
+        <div id="vm-telemetry-box" class="pane-section">
+          <p class="small-note">Conecte uma máquina Colab para inspecionar VRAM, temperatura, RAM, disco e `ollama ps`.</p>
+        </div>
+        <div class="pane-section flex-fill">
+          <span class="section-label">LOGS DE AUDITORIA (SANITIZADOS)</span>
+          <div id="events-log" class="log-box mt-6"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL DE CONFIRMAÇÃO DE ORÇAMENTO ANTES DE ALOCAR GPU -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h2>⚡ Confirmar Conexão à Máquina Google Colab</h2>
+      <p class="small-note">O AI Hub registrará o lease de segurança no disco <code>D:</code>, alocará a GPU escolhida, iniciará o Ollama em loopback e abrirá o túnel SSH autenticado.</p>
+      <div id="modal-summary" class="kv-box mt-10"></div>
+      <label class="checkbox-row mt-10">
+        <input type="checkbox" id="chk-smoke" />
+        <span>Limitar sessão a 2,00 CCU (Modo Econômico Curto)</span>
+      </label>
+      <p class="warning-note mt-10">
+        Proteção ativa: parada automática (`colab stop`) ao atingir o limite da sessão, a reserva protegida de 20 CCUs, o prazo do lease ou 10 min de ociosidade.
+      </p>
+      <div class="row-end mt-12">
+        <button id="btn-modal-cancel" class="btn btn-secondary">Cancelar</button>
+        <button id="btn-modal-confirm" class="btn btn-primary">Autorizar e Conectar GPU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE FALLBACK INTELIGENTE QUANDO O GOOGLE RECUSA UMA GPU -->
+  <div id="fallback-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h2>⚠️ Falha ao alocar a GPU</h2>
+      <p id="fallback-reason" class="warning-note"></p>
+      <p class="small-note">Escolha uma alternativa para conferir a estimativa antes de confirmar a conexão.</p>
+      <div id="fallback-options" class="fallback-list mt-10"></div>
+      <div class="row-end mt-12">
+        <button id="btn-fallback-close" class="btn btn-secondary">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <dialog class="studio-dialog" id="catalog">
+    <form method="dialog"><button class="btn btn-xs">Fechar</button></form>
+    <h3>Ajustes</h3>
+    <div class="filters">
+      <select id="category" aria-label="Categoria"><option>Chat</option><option>Imagem</option><option>Vídeo</option></select>
+      <select id="machine" aria-label="Máquina"></select>
+      <label><input id="fits" type="checkbox" checked> Dentro da VRAM estimada</label>
+      <label title="Usa o cadastro local com data de nascimento"><input id="adult-toggle" type="checkbox"> Modelos uncensored</label>
+      <button type="button" class="btn btn-xs" id="adult-password" title="Senha opcional para abrir os modelos uncensored">Senha</button>
+    </div>
+    <select id="catalog-model" aria-label="Modelo"></select>
+    <div id="model-card"></div>
+    <form id="model-form">
+      <div id="params"></div>
+      <div id="drive-options" class="mt-12" hidden>
+        <label><input id="drive-cache" type="checkbox"> Reutilizar pesos pelo Google Drive</label>
+        <p class="small-note">A VM terá acesso ao Drive durante a preparação. Autorize no navegador quando solicitado. Só os pesos são copiados para SmellsLikeTech-AIHub-Modelos. A transferência consome tempo de GPU e espaço no Drive.</p>
+      </div>
+      <div class="row-end mt-12"><button type="button" id="reset-model" class="btn">Padrões</button>
+        <button class="btn btn-primary">Salvar ajustes</button></div>
+    </form>
+    <div id="catalog-status" role="status"></div>
+  </dialog>
+  <dialog id="thread-menu" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs">Fechar</button></form>
+    <h3 id="menu-title"></h3>
+    <button class="btn" id="menu-project">Pasta do projeto ou GitHub…</button>
+    <button class="btn" id="menu-child">Criar subchat com este contexto</button>
+    <button class="btn btn-primary" id="menu-save">Salvar no histórico local</button>
+    <button class="btn btn-danger" id="menu-delete">Excluir conversa</button>
+  </dialog>
+  <dialog id="project-dialog" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs">Cancelar</button></form>
+    <h3 id="choose-title"></h3>
+    <label for="project-choice">Projeto local</label>
+    <select id="project-choice"></select>
+    <div class="row-end"><button class="btn" id="choose-folder">Procurar pasta…</button>
+    <button class="btn btn-primary" id="choose-use">Usar projeto</button></div>
+    <label for="repo-query">GitHub</label>
+    <input type="search" placeholder="Filtrar repositórios…" id="repo-query" autocomplete="off">
+    <div id="project-repos"></div>
+  </dialog>
+  <dialog id="about-dialog" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs">Fechar</button></form>
+    <h3>Sobre o SLT Studio</h3>
+    <p>Versão <strong id="about-version">—</strong></p>
+    <p id="about-status" class="small-note">As atualizações vêm do portal de apps da Smells Like Tech, com SHA-256 conferido antes de instalar.</p>
+    <pre id="about-notes" class="small-note" hidden></pre>
+    <div class="row-end">
+      <button class="btn" id="about-portal">Abrir página no portal</button>
+      <button class="btn btn-primary" id="about-check">Buscar atualização</button>
+      <button class="btn btn-primary hidden" id="about-download">Baixar atualização</button>
+      <button class="btn btn-warning hidden" id="about-install">Atualizar e reiniciar</button>
+    </div>
+  </dialog>
+
+  <dialog id="colab-login" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs" id="colab-login-close">Fechar</button></form>
+    <h3>Conta do Google Colab</h3>
+    <div id="colab-signed-in" hidden>
+      <p>Conectado como <strong id="colab-email"></strong>.</p>
+      <div id="colab-stats" class="small-note"></div>
+      <p class="small-note">O acesso fica no Gerenciador de Credenciais do Windows, guardado pelo próprio Colab CLI. O Studio não lê nem copia o token.</p>
+      <div class="row-end"><button class="btn" id="colab-recheck">Conferir de novo</button>
+        <button class="btn btn-warning" id="colab-logout">Sair e trocar de conta</button></div>
+    </div>
+    <div id="colab-signed-out">
+      <ol class="small-note">
+        <li>Clique em <strong>Abrir login do Google</strong> e escolha a conta que tem os CCUs.</li>
+        <li>Autorize o Colab CLI. O Google mostra um código.</li>
+        <li>Copie o código, cole abaixo e clique em <strong>Confirmar</strong>.</li>
+      </ol>
+      <div class="row-end"><button class="btn btn-primary" id="colab-start">Abrir login do Google</button></div>
+      <p class="small-note" id="colab-link-row" hidden>Se o navegador não abriu, <a href="#" id="colab-open-link">abra o login aqui</a>.</p>
+      <label for="colab-code">Código do Google</label>
+      <input id="colab-code" autocomplete="off" spellcheck="false" maxlength="512" placeholder="4/0A…" disabled>
+      <div class="row-end mt-12"><button class="btn" id="colab-cancel" disabled>Cancelar</button>
+        <button class="btn btn-primary" id="colab-confirm" disabled>Confirmar</button></div>
+    </div>
+    <div id="colab-status" role="status" class="small-note"></div>
+  </dialog>
+  <dialog id="engine-dialog" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs">Fechar</button></form>
+    <h3>Onde o modelo roda</h3>
+    <p class="small-note">O padrão é o Google Colab com os seus CCUs. As outras opções só valem quando não há máquina do Colab conectada e você escolhe aqui.</p>
+    <label><input type="radio" name="engine-target" value="colab"> Google Colab com CCUs (padrão)</label>
+    <label><input type="radio" name="engine-target" value="local"> Este PC (Ollama instalado aqui)</label>
+    <div id="engine-local-info" class="small-note"></div>
+    <label><input type="radio" name="engine-target" value="ssh"> Servidor com GPU próprio, por SSH (cobrado à parte pelo provedor)</label>
+    <div id="engine-ssh-fields" class="inline-pair">
+      <input id="engine-ssh-user" placeholder="usuário" maxlength="32" autocomplete="off">
+      <input id="engine-ssh-host" placeholder="endereço do servidor" maxlength="253" autocomplete="off">
+      <input id="engine-ssh-port" type="number" min="1" max="65535" value="22" style="width:6em">
+    </div>
+    <input id="engine-ssh-key" placeholder="Caminho da chave SSH (opcional)" maxlength="400" autocomplete="off">
+    <label><input type="radio" name="engine-target" value="api"> API paga com a sua chave (cobrança na conta do provedor)</label>
+    <div class="inline-pair">
+      <select id="engine-provider"></select>
+      <button type="button" class="btn btn-xs" id="engine-keys-page">Pegar chave</button>
+    </div>
+    <div class="inline-pair">
+      <input id="engine-key" type="password" placeholder="Cole a chave de API" maxlength="512" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn btn-xs" id="engine-key-save">Salvar chave</button>
+      <button type="button" class="btn btn-xs btn-danger" id="engine-key-delete">Apagar</button>
+    </div>
+    <label for="engine-model">Modelo</label>
+    <div class="inline-pair">
+      <input id="engine-model" list="engine-model-list" maxlength="128" autocomplete="off" placeholder="nome do modelo">
+      <datalist id="engine-model-list"></datalist>
+      <button type="button" class="btn btn-xs" id="engine-list-models">Listar modelos</button>
+    </div>
+    <div class="row-end mt-12"><button class="btn btn-primary" id="engine-save">Usar esta opção</button></div>
+    <div id="engine-status" role="status" class="small-note"></div>
+  </dialog>
+  <dialog id="profile-dialog" class="studio-dialog">
+    <form method="dialog"><button class="btn btn-xs">Cancelar</button></form>
+    <h3>Cadastro para os modelos uncensored</h3>
+    <p class="small-note">Nome e data de nascimento ficam só neste PC, cifrados no Windows, e nunca vão para o Git, o Google ou a internet. É uma declaração sua: os modelos uncensored abrem só com 18 anos ou mais.</p>
+    <label for="profile-name">Nome</label>
+    <input id="profile-name" autocomplete="name" maxlength="80">
+    <label for="profile-birth">Data de nascimento</label>
+    <input id="profile-birth" type="date" min="1900-01-01">
+    <div class="row-end mt-12"><button class="btn btn-primary" id="profile-save">Salvar cadastro</button></div>
+    <div id="profile-error" role="status" class="small-note"></div>
+  </dialog>
+  <script src="/static/catalog.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

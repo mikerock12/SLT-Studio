@@ -1,0 +1,434 @@
+version: 1
+policy:
+  forbid_cloud_tags: true
+  forbid_paid_api_fallback: true
+  vram_headroom_ratio_min: 0.18
+  notes: >
+    Tamanhos de download não equivalem à VRAM total exigida. O seletor reserva
+    18%-25% de folga para KV cache, contexto CUDA e overhead do motor.
+    Tags ':cloud' são estritamente proibidas.
+
+models:
+  - id: "qwen2.5-coder:7b"
+    family: "Qwen2.5-Coder"
+    official_source: "https://ollama.com/library/qwen2.5-coder"
+    tag: "7b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 4.7
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 8.0
+    recommended_vram_gib: 10.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen2.5-tools"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "8-12 GiB"
+    profiles: ["economico"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "qwen3.5:9b"
+    family: "Qwen3.5"
+    official_source: "https://ollama.com/library/qwen3.5"
+    tag: "9b"
+    revision_digest: "sha256:56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+    license: "Apache-2.0"
+    download_size_gb: 6.6
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 16384
+    min_free_vram_gib: 9.5
+    recommended_vram_gib: 12.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen3.5-renderer-tools-thinking"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "8-16 GiB"
+    profiles: ["economico", "equilibrado"]
+    tested_state: "verified_on_colab_t4"
+    benchmarks:
+      hardware: "Tesla T4 (15360 MiB total / 14913 MiB free, CUDA 13.0)"
+      engine: "ollama 0.40.22 (100% GPU, 0% CPU offload)"
+      tokens_per_second: 26.66
+      wall_time_seconds: 2.513
+      peak_vram_mib: 6607
+      valid_tool_calls: true
+      observed_t4_rate_ccu_per_hour: 1.32
+
+  - id: "gpt-oss:20b"
+    family: "GPT-OSS"
+    official_source: "https://ollama.com/library/gpt-oss"
+    tag: "20b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 14.0
+    quantization: "MXFP4"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 15.0
+    recommended_vram_gib: 20.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "harmony-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "16-24 GiB"
+    profiles: ["equilibrado"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "devstral-small-2:24b"
+    family: "Devstral Small 2"
+    official_source: "https://ollama.com/library/devstral-small-2"
+    tag: "24b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 15.0
+    quantization: "Q4_K_M"
+    announced_max_context: 393216
+    initial_safe_context: 16384
+    min_free_vram_gib: 19.5
+    recommended_vram_gib: 22.5
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "mistral-tools"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["L4", "G4", "A100", "H100"]
+    tier_band: "24 GiB"
+    profiles: ["equilibrado"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "qwen3.8:27b"
+    family: "Qwen3.8"
+    official_source: "https://ollama.com/library/qwen3.8"
+    tag: "27b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 18.0
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 16384
+    min_free_vram_gib: 21.5
+    recommended_vram_gib: 24.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen3.8-thinking-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["L4", "G4", "A100", "H100"]
+    tier_band: "24-48 GiB"
+    profiles: ["equilibrado", "potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "qwen3-coder:30b"
+    family: "Qwen3-Coder"
+    official_source: "https://ollama.com/library/qwen3-coder"
+    tag: "30b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 19.0
+    quantization: "Q4_K_M"
+    announced_max_context: 262144
+    initial_safe_context: 16384
+    min_free_vram_gib: 23.0
+    recommended_vram_gib: 32.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen3-coder-tools"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "32-48 GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "qwen4:latest"
+    family: "Qwen4"
+    official_source: "https://ollama.com/library/qwen4"
+    tag: "latest"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 36.5
+    quantization: "Q4_K_M"
+    announced_max_context: 262144
+    initial_safe_context: 16384
+    min_free_vram_gib: 44.0
+    recommended_vram_gib: 48.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen4-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "48-80 GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "qwen3-coder-next:80b"
+    family: "Qwen3-Coder-Next"
+    official_source: "https://ollama.com/library/qwen3-coder-next"
+    tag: "80b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 50.0
+    quantization: "Q4_K_M"
+    announced_max_context: 262144
+    initial_safe_context: 16384
+    min_free_vram_gib: 62.0
+    recommended_vram_gib: 80.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "qwen3-coder-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "64-80 GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "gpt-oss:120b"
+    family: "GPT-OSS"
+    official_source: "https://ollama.com/library/gpt-oss"
+    tag: "120b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 65.0
+    quantization: "MXFP4"
+    announced_max_context: 131072
+    initial_safe_context: 16384
+    min_free_vram_gib: 74.0
+    recommended_vram_gib: 80.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "harmony-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "80+ GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  - id: "devstral-2:123b"
+    family: "Devstral 2"
+    official_source: "https://ollama.com/library/devstral-2"
+    tag: "123b"
+    revision_digest: "verify-on-pull"
+    license: "Mistral Research / Open Weights (verificar model card)"
+    download_size_gb: 75.0
+    quantization: "Q4_K_M"
+    announced_max_context: 262144
+    initial_safe_context: 16384
+    min_free_vram_gib: 88.0
+    recommended_vram_gib: 96.0
+    supports_tools: true
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "mistral-tools"
+    compatible_engines: ["ollama", "vllm"]
+    compatible_gpus: ["H100"]
+    tier_band: "96+ GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    benchmarks: {}
+
+  # --- DeepSeek (pesos abertos oficiais no Ollama; o 671B não cabe em GPU do Colab) ---
+  - id: "deepseek-r1:8b"
+    display_name: "DeepSeek R1 8B"
+    family: "DeepSeek-R1 (destilado em Qwen3-8B)"
+    official_source: "https://ollama.com/library/deepseek-r1"
+    tag: "8b"
+    revision_digest: "verify-on-pull"
+    license: "MIT (base Qwen3: Apache-2.0)"
+    download_size_gb: 5.2
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 7.5
+    recommended_vram_gib: 10.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "deepseek-r1-thinking"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "8-12 GiB"
+    profiles: ["economico"]
+    tested_state: "untested"
+    note: "Raciocínio passo a passo. Chamada de ferramentas não verificada no Studio."
+    benchmarks: {}
+
+  - id: "deepseek-r1:14b"
+    display_name: "DeepSeek R1 14B"
+    family: "DeepSeek-R1 (destilado em Qwen2.5-14B)"
+    official_source: "https://ollama.com/library/deepseek-r1"
+    tag: "14b"
+    revision_digest: "verify-on-pull"
+    license: "MIT (base Qwen2.5: Apache-2.0)"
+    download_size_gb: 9.0
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 11.5
+    recommended_vram_gib: 15.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "deepseek-r1-thinking"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "12-16 GiB"
+    profiles: ["economico", "equilibrado"]
+    tested_state: "untested"
+    note: "Raciocínio passo a passo. Chamada de ferramentas não verificada no Studio."
+    benchmarks: {}
+
+  - id: "deepseek-r1:32b"
+    display_name: "DeepSeek R1 32B"
+    family: "DeepSeek-R1 (destilado em Qwen2.5-32B)"
+    official_source: "https://ollama.com/library/deepseek-r1"
+    tag: "32b"
+    revision_digest: "verify-on-pull"
+    license: "MIT (base Qwen2.5: Apache-2.0)"
+    download_size_gb: 20.0
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 23.0
+    recommended_vram_gib: 32.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "deepseek-r1-thinking"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "24-48 GiB"
+    profiles: ["equilibrado"]
+    tested_state: "untested"
+    note: "Na L4 de 22,5 GiB fica no limite; prefira A100."
+    benchmarks: {}
+
+  - id: "deepseek-r1:70b"
+    display_name: "DeepSeek R1 70B"
+    family: "DeepSeek-R1 (destilado em Llama 3.3 70B)"
+    official_source: "https://ollama.com/library/deepseek-r1"
+    tag: "70b"
+    revision_digest: "verify-on-pull"
+    license: "MIT + Llama 3.3 Community License"
+    download_size_gb: 43.0
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 50.0
+    recommended_vram_gib: 64.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "deepseek-r1-thinking"
+    compatible_engines: ["ollama", "vllm", "llama.cpp"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "64-80 GiB"
+    profiles: ["potencia"]
+    tested_state: "untested"
+    note: "Precisa de A100 de 80 GB ou H100."
+    benchmarks: {}
+
+  - id: "deepseek-coder-v2:16b"
+    display_name: "DeepSeek Coder V2 Lite 16B"
+    family: "DeepSeek-Coder-V2-Lite (MoE)"
+    official_source: "https://ollama.com/library/deepseek-coder-v2"
+    tag: "16b"
+    revision_digest: "verify-on-pull"
+    license: "DeepSeek Model License (uso comercial permitido; verificar model card)"
+    download_size_gb: 8.9
+    quantization: "Q4_0"
+    announced_max_context: 163840
+    initial_safe_context: 16384
+    min_free_vram_gib: 11.0
+    recommended_vram_gib: 14.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "default"
+    compatible_engines: ["ollama", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "12-16 GiB"
+    profiles: ["economico", "equilibrado"]
+    tested_state: "untested"
+    note: "Focado em código, 338 linguagens."
+    benchmarks: {}
+
+  # --- uncensored: biblioteca oficial do Ollama; ocultos até o cadastro local ---
+  - id: "dolphin3:8b"
+    display_name: "Dolphin 3.0 8B (sem censura)"
+    family: "Dolphin 3.0 (Llama 3.1 8B)"
+    official_source: "https://ollama.com/library/dolphin3"
+    tag: "8b"
+    revision_digest: "verify-on-pull"
+    license: "Llama 3.1 Community License"
+    download_size_gb: 4.9
+    quantization: "Q4_K_M"
+    announced_max_context: 131072
+    initial_safe_context: 8192
+    min_free_vram_gib: 7.0
+    recommended_vram_gib: 10.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "default"
+    compatible_engines: ["ollama", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "8-12 GiB"
+    profiles: []
+    tested_state: "untested"
+    adult: true
+    note: "Uncensored. Sem filtros do fabricante; o Studio bloqueia pedidos que envolvam menores."
+    benchmarks: {}
+
+  - id: "dolphin-mistral:7b"
+    display_name: "Dolphin Mistral 7B (sem censura)"
+    family: "Dolphin 2.8 (Mistral 7B v0.2)"
+    official_source: "https://ollama.com/library/dolphin-mistral"
+    tag: "7b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 4.1
+    quantization: "Q4_0"
+    announced_max_context: 32768
+    initial_safe_context: 8192
+    min_free_vram_gib: 6.5
+    recommended_vram_gib: 8.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "default"
+    compatible_engines: ["ollama", "llama.cpp"]
+    compatible_gpus: ["T4", "L4", "G4", "A100", "H100"]
+    tier_band: "8-12 GiB"
+    profiles: []
+    tested_state: "untested"
+    adult: true
+    note: "Uncensored. Sem filtros do fabricante; o Studio bloqueia pedidos que envolvam menores."
+    benchmarks: {}
+
+  - id: "dolphin-mixtral:8x7b"
+    display_name: "Dolphin Mixtral 8x7B (sem censura)"
+    family: "Dolphin 2.7 (Mixtral 8x7B)"
+    official_source: "https://ollama.com/library/dolphin-mixtral"
+    tag: "8x7b"
+    revision_digest: "verify-on-pull"
+    license: "Apache-2.0"
+    download_size_gb: 26.0
+    quantization: "Q4_0"
+    announced_max_context: 32768
+    initial_safe_context: 8192
+    min_free_vram_gib: 30.0
+    recommended_vram_gib: 40.0
+    supports_tools: false
+    supports_responses_api_via_gateway: true
+    chat_template_parser: "default"
+    compatible_engines: ["ollama", "llama.cpp"]
+    compatible_gpus: ["A100", "H100"]
+    tier_band: "32-48 GiB"
+    profiles: []
+    tested_state: "untested"
+    adult: true
+    note: "Uncensored. Precisa de A100. O Studio bloqueia pedidos que envolvam menores."
+    benchmarks: {}

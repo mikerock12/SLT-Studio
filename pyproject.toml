@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "slt-aihub"
+version = "1.4.0"
+description = "Smells Like Tech AI Hub — Central local de agentes de desenvolvimento com inferência supervisionada no Google Colab"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "Smells Like Tech" }
+]
+dependencies = [
+  "typer>=0.15.0",
+  "rich>=13.9.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "httpx>=0.28.0",
+  "pydantic>=2.10.0",
+  "pyyaml>=6.0.2",
+  "tomli-w>=1.1.0",
+  "tzdata>=2024.2",
+  "pywebview>=5.3.2",
+  "cryptography>=46",
+]
+
+[project.scripts]
+aihub = "aihub.cli:app"
+
+[project.gui-scripts]
+SmellsLikeTech-AIHub = "aihub.desktop:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aihub"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+[tool.uv]
+managed = true

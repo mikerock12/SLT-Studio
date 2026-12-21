@@ -1,0 +1,76 @@
+# Configuração principal do Smells Like Tech AI Hub
+# O Studio adapta os caminhos de exemplo à pasta de instalação.
+
+[hub]
+project_root = "D:/SLT-Studio"
+bind_host = "127.0.0.1"
+dashboard_port = 8765
+gateway_port = 11435
+timezone_display = "America/Sao_Paulo"
+prefer_remote_colab = true
+enable_local_backend = false
+store_prompts = false
+log_retention_days = 90
+max_concurrency = 1
+request_timeout_seconds = 480
+
+[storage]
+# Pasta dos seus projetos e dos clones do GitHub (vazio = ~/Projetos).
+projects_dir = ""
+# Pasta local do Google Drive para computador (vazio = procura em ~/Google Drive e ~/Meu Drive).
+google_drive_dir = ""
+state_dir = "D:/SLT-Studio/state"
+sqlite_path = "D:/SLT-Studio/state/db/aihub.sqlite3"
+logs_dir = "D:/SLT-Studio/state/logs"
+leases_dir = "D:/SLT-Studio/state/leases"
+tmp_dir = "D:/SLT-Studio/state/tmp"
+tools_dir = "D:/SLT-Studio/tools"
+cache_dir = "D:/SLT-Studio/cache"
+models_dir = "D:/SLT-Studio/models/ollama"
+huggingface_cache_dir = "D:/SLT-Studio/cache/huggingface"
+uv_cache_dir = "D:/SLT-Studio/cache/uv"
+uv_tool_dir = "D:/SLT-Studio/tools/uv-tools"
+uv_bin_dir = "D:/SLT-Studio/tools/bin"
+pip_cache_dir = "D:/SLT-Studio/cache/pip"
+npm_cache_dir = "D:/SLT-Studio/cache/npm"
+npm_prefix_dir = "D:/SLT-Studio/tools/npm-global"
+agents_state_dir = "D:/SLT-Studio/state/agents"
+
+[colab]
+cli_binary = "D:/SLT-Studio/tools/bin/colab.exe"
+sessions_config_path = "D:/SLT-Studio/state/colab/sessions.json"
+ssh_identity_path = "D:/SLT-Studio/state/ssh/id_ed25519"
+auth_provider = "oauth2"
+session_prefix = "slt-aihub"
+allowed_gpus = ["T4", "L4", "G4", "A100", "H100"]
+default_profile = "equilibrado"
+preferred_transport = "auto" # auto: tenta ssh_tunnel loopback oficial, fallback colab_exec
+tunnel_local_port = 11436
+remote_ollama_port = 11434
+enable_drive_cache = false
+
+[local]
+ollama_base_url = "http://127.0.0.1:11434"
+allow_large_downloads = false
+max_local_download_gb = 2.0
+
+[profiles.economico]
+description = "Menor consumo de CCUs, contexto seguro 16k compatível com OpenCode/Codex, ideal para tarefas rápidas e smoke test"
+preferred_gpus = ["T4"]
+preferred_models = ["qwen3.5:9b", "qwen2.5-coder:7b"]
+context_length = 16384
+max_output_tokens = 2048
+
+[profiles.equilibrado]
+description = "Melhor relação qualidade de código/tool-calling por CCU em GPU intermediária"
+preferred_gpus = ["L4", "G4", "T4"]
+preferred_models = ["devstral-small-2:24b", "qwen3.8:27b", "gpt-oss:20b"]
+context_length = 16384
+max_output_tokens = 4096
+
+[profiles.potencia]
+description = "Modelos maiores para refatorações complexas, sujeito a orçamento aprovado e VRAM >= 40 GiB"
+preferred_gpus = ["A100", "H100"]
+preferred_models = ["qwen3-coder:30b", "qwen3-coder-next:80b", "gpt-oss:120b"]
+context_length = 32768
+max_output_tokens = 4096

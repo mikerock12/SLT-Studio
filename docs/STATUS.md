@@ -1,0 +1,15 @@
+# Status da Implementação — Smells Like Tech AI Hub
+
+## Studio 1.4.0 · Verificação no Windows · 21/12/2026
+
+**CI local aprovada.** O Windows executou 202 testes Python e 4 JavaScript. O TestClient do Starlette ainda emite um aviso de descontinuação sobre o uso de httpx.
+
+O projeto não foi vinculado a faturamento. Há dois clientes, de computador e Android, com `openid`, `userinfo.email` e `drive.appdata`. O Google confirmou o status **Em produção** após o cadastro das páginas de [apresentação](https://softwares.smellsliketech.com.br/slt-studio/), [privacidade](https://softwares.smellsliketech.com.br/slt-studio/privacidade/) e [termos](https://softwares.smellsliketech.com.br/slt-studio/termos/). A análise de acesso aos dados foi dispensada. A exibição da marca ainda depende da verificação pelo Google. A autorização obtida durante o teste pode precisar de renovação [após sete dias](https://support.google.com/cloud/answer/15549945).
+
+- O Windows usa PKCE com retorno local. O login real passou com os três escopos, a leitura da pasta exclusiva do app funcionou e o acesso persistiu no PC. O Studio indica quando falta a permissão do Drive e limpa os parâmetros da barra de endereço ao terminar. O instalador foi executado em pasta de teste e reconheceu o cliente copiado para a configuração local protegida. O arquivo fica fora do Git e do instalador.
+- O Android usa Google Play Services. A compilação do APK 1.4.0 com OAuth foi assinada com o mesmo certificado da versão 1.3.1. O pacote não inclui o JSON do computador. O ADB ainda não detectou o aparelho.
+- Em simulação, a fila recuperou o trecho de código e repetiu a geração de mídia com os mesmos parâmetros, semente e referência. A nova tentativa depende de ação explícita e do modelo ativo. O celular recebe apenas o progresso resumido. A versão do Ollama para instalação em Linux x86-64 foi fixada com tamanho e SHA-256.
+- O Colab retornou taxa zero e nenhuma sessão ativa com o arquivo de controle isolado. A leitura original do arquivo de bloqueio de sessões falhou por permissão no Windows. O planejamento da T4 recusou a alocação pelo teto móvel de 30 dias. O cálculo inclui a queda de saldo entre leituras distantes, sem evidência de atribuição ao Studio. A política não foi alterada.
+
+
+O teste de campo no Android e a validação de vídeo em GPUs de maior capacidade continuam pendentes.

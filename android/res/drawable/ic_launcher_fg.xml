@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monitor estilizado com faísca de IA, na área segura de 66 dp do ícone adaptável. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#38BDF8"
+        android:pathData="M30,36h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4H30a4,4 0,0 1,-4 -4V40a4,4 0,0 1,4 -4zM31,41v24h46V41z" />
+    <path android:fillColor="#38BDF8" android:pathData="M46,72h16v4h6v3H40v-3h6z" />
+    <path android:fillColor="#34D399"
+        android:pathData="M54,44l2.6,6.4 6.4,2.6 -6.4,2.6L54,62l-2.6,-6.4 -6.4,-2.6 6.4,-2.6z" />
+</vector>

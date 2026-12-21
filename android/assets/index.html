@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src https://slt.media data: blob:; media-src https://slt.media; connect-src 'none'">
+  <title>SLT Studio</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">SLT <span>Studio</span></div>
+    <div id="conn" class="pill">—</div>
+  </header>
+
+  <!-- PAREAMENTO -->
+  <section id="screen-pair" class="screen" hidden>
+    <h1>Parear com o PC</h1>
+    <p class="muted">No Studio do PC, abra <b>Vínculos → Celular</b>, toque em <b>Ligar ponte</b> e depois em <b>Parear celular</b>. O celular e o PC precisam estar na mesma rede Wi-Fi.</p>
+    <label>Endereço do PC
+      <input id="pair-host" inputmode="decimal" autocomplete="off" placeholder="IPv4 exibido pelo Studio">
+    </label>
+    <label>Porta
+      <input id="pair-port" inputmode="numeric" value="8766">
+    </label>
+    <label>Código de pareamento
+      <input id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" maxlength="13">
+    </label>
+    <button id="btn-pair" class="btn primary wide">Parear</button>
+    <p class="muted small">O código vale uma vez, por 3 minutos. O app fixa o certificado do PC e guarda o acesso cifrado no Android Keystore.</p>
+    <button id="btn-go-sync" class="btn wide">Longe do PC: entrar com a conta Google</button>
+  </section>
+
+  <!-- PC E CELULAR JUNTOS -->
+  <section id="screen-sync" class="screen" hidden>
+    <div class="actions"><button id="btn-sync-back" class="btn small" hidden>‹ Voltar</button><h1>PC e celular juntos</h1></div>
+    <div class="card">
+      <h2>Conta Google</h2>
+      <div id="sync-account" class="muted">—</div>
+      <div class="actions">
+        <button id="btn-sync-login" class="btn primary">Entrar com Google</button>
+        <button id="btn-sync-logout" class="btn small danger" hidden>Sair</button>
+      </div>
+      <p class="muted small">Ao entrar, você autoriza o uso da identidade e do e-mail da conta e inicia a sincronização pela pasta oculta do Studio no Drive. A pasta recebe o estado dos aparelhos, os identificadores das conversas, os trabalhos e os pedidos enviados ao PC, incluindo o texto das mensagens. O app não lê seus outros arquivos.</p>
+    </div>
+
+    <div class="card" id="pc-card" hidden>
+      <div class="row"><h2>PC</h2><span id="pc-state" class="pill">—</span></div>
+      <div class="row"><span class="label">Conta do Colab</span><span id="pc-colab">—</span></div>
+      <div class="row"><span class="label">Saldo</span><b id="pc-bal">—</b></div>
+      <div class="row"><span class="label">Máquina</span><span id="pc-session" class="muted">—</span></div>
+      <div class="actions">
+        <button id="btn-pc-refresh" class="btn small">Atualizar saldo</button>
+        <button id="btn-pc-stop-session" class="btn small danger">Desconectar máquina</button>
+      </div>
+      <label>Trocar o modelo no PC
+        <select id="pc-model"></select>
+      </label>
+      <button id="btn-pc-switch" class="btn small">Trocar modelo</button>
+      <h2>Trabalhos no PC</h2>
+      <div id="pc-jobs" class="list"></div>
+      <label>Mandar mensagem para um chat do PC
+        <select id="pc-thread"></select>
+      </label>
+      <textarea id="pc-msg" maxlength="4000" placeholder="Escreva o pedido"></textarea>
+      <button id="btn-pc-send" class="btn primary">Mandar ao PC</button>
+      <p id="pc-last" class="muted small"></p>
+    </div>
+
+    <div class="card">
+      <h2>Sem o PC</h2>
+      <p class="muted small">Abre o caderno do SLT Studio no Colab, no navegador, com a sua conta. O modelo roda na máquina do Colab e o saldo de CCUs é o da sua conta.</p>
+      <button id="btn-colab-notebook" class="btn wide">Usar no Colab sem o PC</button>
+    </div>
+  </section>
+
+  <!-- INÍCIO -->
+  <section id="screen-home" class="screen" hidden>
+    <div class="card">
+      <div class="row"><span class="label">Saldo</span><b id="bal">—</b></div>
+      <div class="row"><span class="label">Taxa agora</span><span id="rate">—</span></div>
+      <div class="row"><span class="label">Leitura</span><span id="fresh" class="muted">—</span></div>
+      <button id="btn-refresh" class="btn small">Atualizar saldo</button>
+    </div>
+
+    <div class="card" id="session-card">
+      <h2>Máquina</h2>
+      <div id="session-text" class="muted">Nenhuma GPU conectada.</div>
+      <div id="progress" hidden>
+        <div class="detail" id="p-detail"></div>
+        <div class="bar"><div id="p-fill"></div></div>
+        <div class="grid2">
+          <span id="p-pct"></span><span id="p-eta"></span>
+          <span id="p-bytes"></span><span id="p-speed"></span>
+        </div>
+        <p class="muted small" id="p-drive" hidden>Autorize o Google Drive no navegador do PC e confirme no Studio.</p>
+        <button id="btn-cancel-connect" class="btn danger wide">Cancelar e liberar GPU</button>
+      </div>
+      <div class="actions" id="session-actions" hidden>
+        <button id="btn-stop" class="btn warn">Desconectar</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Conectar ou trocar modelo</h2>
+      <label>Modelo <select id="sel-model"></select></label>
+      <div id="model-note" class="muted small"></div>
+      <label id="gpu-label">GPU <select id="sel-gpu"></select></label>
+      <div class="actions">
+        <button id="btn-plan" class="btn">Simular custo</button>
+        <button id="btn-switch" class="btn primary" hidden>Ativar na GPU atual</button>
+      </div>
+      <div id="plan" class="plan" hidden></div>
+      <button id="btn-start" class="btn primary wide" hidden>Confirmar e conectar</button>
+    </div>
+
+    <button id="btn-emergency" class="btn danger wide">🛑 Parada de emergência</button>
+  </section>
+
+  <!-- CHATS -->
+  <section id="screen-chats" class="screen" hidden>
+    <div class="list-head">
+      <h1>Chats</h1>
+      <button id="btn-new-thread" class="btn small primary">＋ Novo</button>
+      <button id="btn-new-private" class="btn small">🔒 Privado</button>
+    </div>
+    <p class="muted small">Os mesmos chats do Studio do PC. Chats privados ficam só neste celular.</p>
+    <div id="thread-list" class="thread-list"></div>
+    <p id="threads-empty" class="muted" hidden>Nenhum chat ainda. Toque em <b>＋ Novo</b> para começar.</p>
+  </section>
+
+  <!-- CONVERSA -->
+  <section id="screen-chat" class="screen" hidden>
+    <div class="chat-head">
+      <button id="btn-back" class="btn small" aria-label="Voltar aos chats">‹</button>
+      <div id="chat-title" class="chat-title">Novo chat</div>
+      <button id="btn-save-private" class="btn small" hidden>Salvar</button>
+      <button id="btn-discard-private" class="btn small danger" hidden>Descartar</button>
+    </div>
+    <div id="private-note" class="note" hidden>🔒 <b>Privado.</b> Fica só na memória do PC, não aparece no Studio do PC nem em outros aparelhos e some ao fechar o app, desparear ou desligar a ponte. Toque em <b>Salvar</b> para guardar e sincronizar.</div>
+    <div id="messages" class="messages"></div>
+    <div id="chat-progress" class="muted small" hidden></div>
+    <form id="composer" class="composer">
+      <div id="ref-box" class="ref" hidden>
+        <img id="ref-preview" alt="Referência">
+        <div class="ref-modes">
+          <label><input type="radio" name="ref-mode" value="preserve" checked> Preservar a pessoa</label>
+          <label><input type="radio" name="ref-mode" value="reinterpret"> Nova composição</label>
+        </div>
+        <button type="button" id="btn-ref-remove" class="btn small">Remover</button>
+      </div>
+      <textarea id="prompt" rows="3" maxlength="4000" placeholder="Descreva o que deseja gerar…"></textarea>
+      <div class="actions">
+        <label class="btn small" id="ref-pick">📎 Referência<input type="file" id="ref-file" accept="image/*" hidden></label>
+        <button type="button" id="btn-cancel-chat" class="btn small danger" hidden>Parar</button>
+        <button type="submit" id="btn-send" class="btn primary">Gerar</button>
+      </div>
+      <div id="chat-hint" class="muted small"></div>
+    </form>
+  </section>
+
+  <!-- AJUSTES -->
+  <section id="screen-settings" class="screen" hidden>
+    <div class="card">
+      <h2>PC pareado</h2>
+      <div id="paired-to" class="muted"></div>
+      <label>Novo endereço (se o IP do PC mudou)
+        <input id="new-host" inputmode="decimal" autocomplete="off">
+      </label>
+      <button id="btn-save-host" class="btn">Salvar endereço</button>
+    </div>
+    <div class="card">
+      <h2>Sobre</h2>
+      <div class="row"><span class="label">Versão</span><b id="about-version">—</b></div>
+      <div id="about-status" class="muted small">No celular a atualização é manual: o app abre a página do portal para baixar o APK novo.</div>
+      <div class="actions">
+        <button id="btn-check-update" class="btn small">Buscar atualização</button>
+        <button id="btn-open-update" class="btn small primary" hidden>Baixar no portal</button>
+      </div>
+    </div>
+    <button id="btn-unpair" class="btn danger wide">Desparear este celular</button>
+    <p class="muted small">Para revogar pelo PC: Vínculos → Celular → Revogar.</p>
+  </section>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button data-screen="home" class="active">🏠<span>Início</span></button>
+    <button data-screen="chats">💬<span>Chats</span></button>
+    <button data-screen="sync">🔗<span>PC</span></button>
+    <button data-screen="settings">⚙️<span>Ajustes</span></button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
