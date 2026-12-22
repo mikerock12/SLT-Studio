@@ -9,7 +9,7 @@ import subprocess
 import tomllib
 from datetime import datetime, timezone
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import tomli_w
@@ -17,6 +17,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_PROJECT_ROOT = Path("D:/SLT-Studio")
+LEGACY_TEMPLATE_ROOT = PureWindowsPath("D:/SmellsLikeTech-AIHub")
 ALLOWED_COLAB_GPUS = ("T4", "L4", "G4", "A100", "H100")
 
 
@@ -368,7 +369,23 @@ def load_settings(root_dir: Path | None = None, init_local_configs: bool = False
         with active_settings_file.open("rb") as f:
             raw_settings = tomllib.load(f)
 
-    # Apenas o prefixo dos caminhos do modelo padrão muda na instalação isolada.
+    # O instalador preserva settings.toml. As versões 1.3 usavam outro nome
+    # no modelo. Só adapte os valores padrão de cada campo, inclusive quando
+    # o arquivo antigo omite um deles. Não reescreva as escolhas do usuário.
+    for section, schema in (("hub", HubSection), ("storage", StorageSection), ("colab", ColabSection)):
+        values = raw_settings.setdefault(section, {})
+        for key, field in schema.model_fields.items():
+            default = field.default
+            if not isinstance(default, Path) or not default.is_relative_to(DEFAULT_PROJECT_ROOT):
+                continue
+            suffix = default.relative_to(DEFAULT_PROJECT_ROOT)
+            configured = values.get(key, default)
+            if isinstance(configured, (str, Path)) and PureWindowsPath(configured) in (
+                PureWindowsPath(default), LEGACY_TEMPLATE_ROOT / suffix
+            ):
+                values[key] = resolved_root / suffix
+
+    # Os perfis do catálogo de agentes são relativos ao modelo atual.
     def rebase(value):
         if isinstance(value, str) and (value == DEFAULT_PROJECT_ROOT.as_posix()
                                       or value.startswith(DEFAULT_PROJECT_ROOT.as_posix() + "/")):
@@ -379,7 +396,6 @@ def load_settings(root_dir: Path | None = None, init_local_configs: bool = False
             return [rebase(v) for v in value]
         return value
 
-    raw_settings = rebase(raw_settings)
     raw_budget: dict[str, Any] = {}
     active_budget_file = budget_path if budget_path.exists() else budget_example
     if active_budget_file.exists():

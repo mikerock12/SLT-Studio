@@ -1,5 +1,11 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Atualização de instalações 1.3 no Windows · 22/12/2026
+
+A etapa de importação da versão 1.4.0 falhava quando o instalador encontrava o modelo antigo de settings.toml. O carregador agora reconhece os caminhos padrão das duas versões e mantém as pastas personalizadas. A correção não reescreve o arquivo local nem transfere o banco de dados.
+
+A CI local passou com 205 testes Python e 4 JavaScript. O instalador de teste sobre a configuração antiga concluiu as etapas Studio, Colab e Import sem alterar o arquivo. A janela WebView2 carregou o painel e o banco foi criado na pasta de teste. Esta correção ainda não integra o instalador publicado da versão 1.4.0.
+
 ## Studio 1.4.0 · Verificação no Windows · 21/12/2026
 
 **CI local aprovada.** O Windows executou 202 testes Python e 4 JavaScript. O TestClient do Starlette ainda emite um aviso de descontinuação sobre o uso de httpx.
