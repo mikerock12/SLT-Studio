@@ -1,5 +1,9 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Studio 1.5.1 · Rolagem da lista de modelos · 22/12/2026
+
+Na 1.5.0, a lista de modelos do PC crescia além da própria janela. A roda do mouse não alcançava os últimos modelos e o painel de detalhes saía da vista. Agora só a lista rola e os detalhes ficam visíveis. A medição no WebView2, em janelas larga e estreita, reproduziu o problema na 1.5.0 e confirmou a correção. O app Android não tinha o defeito e recebe apenas a nova versão.
+
 ## Studio 1.5.0 · Andamento real, anexos e celular como espelho · 22/12/2026
 
 A versão troca a porcentagem fixa em 0% por etapas medidas na VM, mantém **Anexar** visível em todos os modelos, mostra o que cada um lê e dá ao celular as funções do PC. Inclui a correção de saldo descrita abaixo.
