@@ -122,8 +122,132 @@ class Progress:
 PROGRESS = Progress()
 
 
-def emit_status(phase):
-    print("STUDIO_PROGRESS:" + json.dumps({"phase": phase}), flush=True)
+def emit_status(phase, **data):
+    print("STUDIO_PROGRESS:" + json.dumps({"phase": phase, **data}), flush=True)
+
+
+def machine_usage():
+    """Uso real da GPU e da RAM da VM, lido só enquanto um pedido está em execução."""
+    usage = {}
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5).stdout
+        util, used, total = (int(float(x)) for x in out.splitlines()[0].split(","))
+        usage.update(gpu=util, vram_used=used, vram_total=total)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        pass
+    try:
+        info = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        total, free = (int(info[k].split()[0]) // 1024 for k in ("MemTotal", "MemAvailable"))
+        usage.update(ram_used=total - free, ram_total=total)
+    except (OSError, KeyError, ValueError):
+        pass
+    return usage
+
+
+class LoadProgress:
+    """Bytes de pesos já carregados. Emite no máximo uma linha por segundo."""
+
+    def __init__(self, total, phase="load"):
+        self.total, self.phase, self.done, self.last = int(total), phase, 0, 0.0
+
+    def part(self, name):
+        self.name = name
+        self.emit()
+
+    def add(self, size):
+        self.done += int(size)
+        if time.monotonic() - self.last >= 1:
+            self.emit()
+
+    def emit(self):
+        self.last = time.monotonic()
+        emit_status(self.phase, done=min(self.done, self.total), total=self.total, part=self.name)
+
+
+class StepBar:
+    """Substitui a barra do Diffusers: informa os passos que o pipeline realmente vai executar."""
+
+    def __init__(self, iterable=None, total=None):
+        self.iterable = iterable
+        self.total = int(total if total is not None else len(iterable))
+        self.step = 0
+        emit_status("generate", step=0, total=self.total)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def __iter__(self):
+        for item in self.iterable:
+            yield item
+            self.update()
+
+    def update(self, n=1):
+        self.step += n
+        emit_status("generate", step=min(self.step, self.total), total=self.total)
+
+    def close(self):
+        pass
+
+    set_postfix = set_description = lambda self, *a, **k: None
+
+
+def announce(owner, name, phase):
+    """Avisa a etapa quando o pipeline chama este método de verdade."""
+    method = getattr(owner, name, None)
+    if not callable(method):
+        return
+
+    def wrapped(*args, **kwargs):
+        emit_status(phase)
+        return method(*args, **kwargs)
+
+    try:
+        setattr(owner, name, wrapped)
+    except Exception:
+        pass  # Sem o aviso, a etapa anterior continua sendo mostrada.
+
+
+def track_pipeline(pipe):
+    announce(pipe, "encode_prompt", "text")
+    announce(getattr(pipe, "vae", None), "encode", "reference")
+    announce(getattr(pipe, "vae", None), "decode", "decode")
+    try:
+        pipe.progress_bar = StepBar
+    except Exception:
+        pass
+
+
+def load_pipeline(cls, folder, **kw):
+    """from_pretrained com bytes reais: soma cada componente assim que termina de carregar."""
+    try:
+        from diffusers.pipelines import pipeline_utils
+        original = pipeline_utils.load_sub_model
+    except (ImportError, AttributeError):
+        emit_status("load")
+        return cls.from_pretrained(folder, **kw)
+    progress = LoadProgress(weights_bytes(folder))
+    progress.part("")
+
+    def counted(*args, **kwargs):
+        name = str(kwargs.get("name", ""))
+        size = weights_bytes(Path(folder) / name) if name else 0
+        if size:
+            progress.part(name)
+        model = original(*args, **kwargs)
+        progress.add(size)
+        return model
+
+    pipeline_utils.load_sub_model = counted
+    try:
+        pipe = cls.from_pretrained(folder, **kw)
+    finally:
+        pipeline_utils.load_sub_model = original
+    progress.emit()
+    return pipe
 
 
 def tree_bytes(folder):
@@ -140,9 +264,23 @@ def tree_bytes(folder):
     return total
 
 
-def stream_command(args, stage, deadline, data):
-    """Executa o worker interno repassando linhas de progresso assim que aparecem."""
+def stream_command(args, stage, deadline, data, beat=3.0):
+    """Executa o worker interno repassando linhas de progresso assim que aparecem.
+
+    O sinal de vida sai deste processo, que não depende do Python ocupado do worker.
+    """
     import threading
+    lock, finished = threading.Lock(), threading.Event()
+
+    def forward(line):
+        with lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+    def heartbeat(proc):
+        while not finished.wait(beat):
+            if proc.poll() is None:
+                forward("STUDIO_PROGRESS:" + json.dumps({"phase": "beat", **machine_usage()}) + "\n")
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise Failure("timeout", stage=stage)
@@ -152,12 +290,12 @@ def stream_command(args, stage, deadline, data):
             for line in proc.stdout:
                 out.append(line)
                 if line.startswith(b"STUDIO_PROGRESS:"):
-                    sys.stdout.write(line.decode(errors="replace"))
-                    sys.stdout.flush()
+                    forward(line.decode(errors="replace"))
         reader = threading.Thread(target=pump, daemon=True)
         drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
         reader.start()
         drain.start()
+        threading.Thread(target=heartbeat, args=(proc,), daemon=True).start()
         try:
             proc.stdin.write(data)
             proc.stdin.close()
@@ -169,6 +307,8 @@ def stream_command(args, stage, deadline, data):
             proc.kill()
             proc.wait()
             raise Failure("timeout", stage=stage) from None
+        finally:
+            finished.set()
         reader.join(timeout=5)
         drain.join(timeout=5)
     stdout, stderr = b"".join(out), b"".join(err)
@@ -297,19 +437,6 @@ def smaller_size(value):
     return max(256, int(value * 0.75) // 16 * 16)
 
 
-def step_callback(pipe, total):
-    """Mostra passo e porcentagem da geração no painel do PC."""
-    import inspect
-    if "callback_on_step_end" not in inspect.signature(pipe.__call__).parameters:
-        return {}
-
-    def on_step(_pipe, step, _timestep, kwargs):
-        print("STUDIO_PROGRESS:" + json.dumps({"phase": "generate", "step": step + 1, "total": total}), flush=True)
-        return kwargs
-
-    return {"callback_on_step_end": on_step}
-
-
 def generate_generic(cls, folder, kind, dtype, kw, free, job):
     import torch
     ref = job["model"].get("reference") if job.get("reference") else None
@@ -317,15 +444,15 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
     need, avail = weights_bytes(folder), available_ram()
     if avail is not None and need > avail * 0.95:
         raise Failure("ram", need_gib=round(need / 1024**3, 1), free_gib=round(avail / 1024**3, 1))
-    emit_status("load")
-    pipe = cls.from_pretrained(folder, dtype=dtype, local_files_only=True, **kw)
-    pipe.set_progress_bar_config(disable=True)
+    pipe = load_pipeline(cls, folder, dtype=dtype, local_files_only=True, **kw)
+    track_pipeline(pipe)
     if hasattr(pipe.vae, "enable_tiling"):
         pipe.vae.enable_tiling()
     if kind == "WanPipeline":
         pipe.vae.to(dtype=torch.float32)
     if kind == "HunyuanVideo15Pipeline":
         pipe.guider = pipe.guider.new(guidance_scale=job["params"]["cfg"])
+    emit_status("place")
     # Pesos grandes precisam de offload por camada. O processo libera a GPU ao sair.
     largest = max((m.num_parameters() for m in pipe.components.values()
                    if hasattr(m, "num_parameters")), default=0)
@@ -346,7 +473,6 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
             # O img2img do SDXL usa o tamanho da imagem, já ajustada a largura × altura.
             args.pop("width")
             args.pop("height")
-        args.update(step_callback(pipe, p["steps"]))
         try:
             with torch.inference_mode():
                 output = pipe(prompt=job["prompt"], generator=generator, **args)
@@ -389,10 +515,14 @@ def z_transformer(folder, device, dtype):
     with init_empty_weights():
         core = ZImageTransformer2DModel.from_config(ZImageTransformer2DModel.load_config(folder))
     state = {}
+    progress = LoadProgress(weights_bytes(folder))
+    progress.part("transformer")
     for shard in sorted(folder.glob("diffusion_pytorch_model*.safetensors")):
         with safe_open(str(shard), framework="pt", device="cpu") as source:
             for key in source.keys():
-                state[key] = source.get_tensor(key).to(device=device, dtype=dtype)
+                tensor = source.get_tensor(key)
+                state[key] = tensor.to(device=device, dtype=dtype)
+                progress.add(tensor.numel() * tensor.element_size())
     core.load_state_dict(state, strict=True, assign=True)
     import torch
     if dtype == torch.float16:
@@ -445,11 +575,13 @@ def generate_z(folder, job, device, dtype):
 
     p = job["params"]
     ref = job.get("reference")
+    emit_status("load_text")
     scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(folder / "scheduler", local_files_only=True)
     tokenizer = AutoTokenizer.from_pretrained(folder / "tokenizer", local_files_only=True)
     encoder = Qwen3Model.from_pretrained(folder / "text_encoder", dtype=dtype, use_safetensors=True,
                                          device_map={"": str(device)}, local_files_only=True)
     pipe = ZImagePipeline(scheduler=scheduler, vae=None, transformer=None, text_encoder=encoder, tokenizer=tokenizer)
+    emit_status("text")
     positive, negative = pipe.encode_prompt(job["prompt"], device=device, do_classifier_free_guidance=p["cfg"] > 0)
     del pipe, encoder, tokenizer
     release()
@@ -462,6 +594,7 @@ def generate_z(folder, job, device, dtype):
     processor = VaeImageProcessor(vae_scale_factor=scale * 2, vae_latent_channels=vae.config.latent_channels)
     args = options("ZImagePipeline", p)
     if ref:
+        emit_status("reference")
         image = reference_image(ref, (p["width"], p["height"]))
         posterior = vae.to(device).encode(processor.preprocess(image).to(device)).latent_dist
         args["image"] = (posterior.mode() - vae.config.shift_factor) * vae.config.scaling_factor
@@ -475,10 +608,11 @@ def generate_z(folder, job, device, dtype):
                     transformer=z_transformer(folder / "transformer", device, dtype))
     pipe.vae_scale_factor = scale
     pipe.image_processor = processor
-    pipe.set_progress_bar_config(disable=True)
+    pipe.progress_bar = StepBar
     generator = torch.Generator(device="cpu").manual_seed(p["seed"])
     output = pipe(prompt_embeds=positive, negative_prompt_embeds=negative, generator=generator,
                   output_type="latent", **args)
+    emit_status("decode")
     del pipe, positive, negative
     release()
 
@@ -607,6 +741,8 @@ def cached_pipeline(repo, revision):
 
 
 def run(job):
+    if "prompt" in job:
+        emit_status("imports")
     import diffusers
     import torch
     from huggingface_hub import HfApi
@@ -690,11 +826,12 @@ def run(job):
             emit_status("encode")
             export_to_video(output.frames[0], str(dst), fps=p["fps"], macro_block_size=1)
         else:
+            emit_status("save")
             output.images[0].save(dst, format="PNG")
         if dst.stat().st_size > MAX_SIZE:
             dst.unlink()
             return {"error": "size"}
-        return {"sha256": hashlib.sha256(dst.read_bytes()).hexdigest(),
+        return {"sha256": hashlib.sha256(dst.read_bytes()).hexdigest(), "bytes": dst.stat().st_size,
                 "degraded": degraded}
     except Exception:
         dst.unlink(missing_ok=True)
@@ -710,6 +847,7 @@ def main():
                           TOKENIZERS_PARALLELISM="false", PYTHONNOUSERSITE="1",
                           PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
         if not job.get("inside"):
+            emit_status("received")
             if "prompt" not in job:
                 prepare(job["model"]["category"] == "Vídeo", deadline)
             if not PYTHON.is_file():

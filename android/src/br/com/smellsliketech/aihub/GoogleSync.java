@@ -126,6 +126,8 @@ final class GoogleSync {
         return result;
     }
 
+    synchronized String chats() throws Exception { return read("chats-pc.json"); }
+
     private void clearDelivered(JSONArray acks) throws Exception {
         String existing = read("commands-pc.json");
         if (existing == null) return;

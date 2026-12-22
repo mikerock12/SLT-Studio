@@ -42,7 +42,7 @@
         <button id="btn-sync-login" class="btn primary">Entrar com Google</button>
         <button id="btn-sync-logout" class="btn small danger" hidden>Sair</button>
       </div>
-      <p class="muted small">Ao entrar, você autoriza o uso da identidade e do e-mail da conta e inicia a sincronização pela pasta oculta do Studio no Drive. A pasta recebe o estado dos aparelhos, os identificadores das conversas, os trabalhos e os pedidos enviados ao PC, incluindo o texto das mensagens. O app não lê seus outros arquivos.</p>
+      <p class="muted small">Ao entrar, você autoriza o uso da identidade e do e-mail da conta e inicia a sincronização pela pasta oculta do Studio no Drive. A pasta recebe o estado dos aparelhos, os identificadores das conversas, os trabalhos e os pedidos enviados ao PC, incluindo o texto das mensagens. Os títulos e textos dos chats só vão se você ligar <b>Mostrar os chats no celular fora de casa</b> no PC. O app não lê seus outros arquivos.</p>
     </div>
 
     <div class="card" id="pc-card" hidden>
@@ -50,21 +50,29 @@
       <div class="row"><span class="label">Conta do Colab</span><span id="pc-colab">—</span></div>
       <div class="row"><span class="label">Saldo</span><b id="pc-bal">—</b></div>
       <div class="row"><span class="label">Máquina</span><span id="pc-session" class="muted">—</span></div>
+      <div id="pc-connection" class="muted small" hidden></div>
       <div class="actions">
         <button id="btn-pc-refresh" class="btn small">Atualizar saldo</button>
+        <button id="btn-pc-cancel" class="btn small danger" hidden>Cancelar conexão</button>
         <button id="btn-pc-stop-session" class="btn small danger">Desconectar máquina</button>
       </div>
       <label>Trocar o modelo no PC
         <select id="pc-model"></select>
       </label>
-      <button id="btn-pc-switch" class="btn small">Trocar modelo</button>
+      <button id="btn-pc-switch" class="btn small">Trocar modelo na GPU atual</button>
+      <div class="pair"><label>Outra GPU <select id="pc-gpu"><option>T4</option><option>L4</option><option>G4</option><option>A100</option><option>H100</option></select></label>
+        <button id="btn-pc-plan" class="btn small">Simular custo</button></div>
+      <div id="pc-plan" class="plan" hidden></div>
+      <button id="btn-pc-start" class="btn primary wide" hidden>Confirmar e conectar</button>
       <h2>Trabalhos no PC</h2>
       <div id="pc-jobs" class="list"></div>
-      <label>Mandar mensagem para um chat do PC
-        <select id="pc-thread"></select>
-      </label>
+      <div class="list-head"><h2>Chats do PC</h2><button id="btn-pc-new" class="btn small">＋ Novo</button></div>
+      <p id="pc-mirror-off" class="muted small" hidden>O PC está enviando só os códigos dos chats. Para ver títulos e mensagens aqui, ligue no PC: <b>Vínculos → PC e celular juntos → Mostrar os chats no celular fora de casa</b>.</p>
+      <label>Chat <select id="pc-thread"></select></label>
+      <div id="pc-messages" class="messages pc-messages"></div>
       <textarea id="pc-msg" maxlength="4000" placeholder="Escreva o pedido"></textarea>
-      <button id="btn-pc-send" class="btn primary">Mandar ao PC</button>
+      <div class="actions"><button id="btn-pc-rename" class="btn small">Renomear</button><button id="btn-pc-delete" class="btn small danger">Excluir</button>
+        <button id="btn-pc-send" class="btn primary">Mandar ao PC</button></div>
       <p id="pc-last" class="muted small"></p>
     </div>
 
@@ -90,23 +98,43 @@
       <div id="progress" hidden>
         <div class="detail" id="p-detail"></div>
         <div class="bar"><div id="p-fill"></div></div>
+        <div id="p-signal" class="muted small"></div>
         <div class="grid2">
           <span id="p-pct"></span><span id="p-eta"></span>
           <span id="p-bytes"></span><span id="p-speed"></span>
         </div>
-        <p class="muted small" id="p-drive" hidden>Autorize o Google Drive no navegador do PC e confirme no Studio.</p>
+        <ol id="p-steps" class="run-steps"></ol>
+        <div id="p-drive" hidden>
+          <p class="muted small">Autorize o Google Drive no navegador do PC, com a conta do Colab, e confirme aqui.</p>
+          <div class="actions">
+            <button id="btn-drive-ok" class="btn small primary">Já autorizei</button>
+            <button id="btn-drive-again" class="btn small">Tentar de novo</button>
+            <button id="btn-drive-skip" class="btn small">Continuar sem cache</button>
+          </div>
+        </div>
         <button id="btn-cancel-connect" class="btn danger wide">Cancelar e liberar GPU</button>
       </div>
+      <div id="vm-box" class="muted small" hidden></div>
       <div class="actions" id="session-actions" hidden>
+        <button id="btn-probe" class="btn small">Ler GPU agora</button>
         <button id="btn-stop" class="btn warn">Desconectar</button>
       </div>
     </div>
 
     <div class="card">
       <h2>Conectar ou trocar modelo</h2>
-      <label>Modelo <select id="sel-model"></select></label>
-      <div id="model-note" class="muted small"></div>
-      <label id="gpu-label">GPU <select id="sel-gpu"></select></label>
+      <select id="sel-model" hidden></select>
+      <button type="button" id="model-button" class="model-button" aria-haspopup="dialog">Modelo</button>
+      <div id="model-info" class="model-info"></div>
+      <div id="gpu-label" class="pair">
+        <label>GPU <select id="sel-gpu"></select></label>
+        <label>Memória da máquina <select id="sel-ram"><option value="">RAM padrão</option><option value="1">High-RAM</option></select></label>
+      </div>
+      <details id="model-settings"><summary>Ajustes do modelo</summary>
+        <form id="settings-form" class="pair"></form>
+        <label id="drive-label" class="check"><input type="checkbox" id="set-drive"> Reutilizar pesos pelo Google Drive (autorização no PC)</label>
+        <div class="actions"><button id="btn-settings-reset" class="btn small">Padrões</button><button id="btn-settings-save" class="btn small primary">Salvar ajustes</button></div>
+      </details>
       <div class="actions">
         <button id="btn-plan" class="btn">Simular custo</button>
         <button id="btn-switch" class="btn primary" hidden>Ativar na GPU atual</button>
@@ -125,7 +153,7 @@
       <button id="btn-new-thread" class="btn small primary">＋ Novo</button>
       <button id="btn-new-private" class="btn small">🔒 Privado</button>
     </div>
-    <p class="muted small">Os mesmos chats do Studio do PC. Chats privados ficam só neste celular.</p>
+    <p class="muted small">Os mesmos chats do Studio do PC, com o andamento de cada trabalho. Chats privados ficam só neste celular.</p>
     <div id="thread-list" class="thread-list"></div>
     <p id="threads-empty" class="muted" hidden>Nenhum chat ainda. Toque em <b>＋ Novo</b> para começar.</p>
   </section>
@@ -137,22 +165,26 @@
       <div id="chat-title" class="chat-title">Novo chat</div>
       <button id="btn-save-private" class="btn small" hidden>Salvar</button>
       <button id="btn-discard-private" class="btn small danger" hidden>Descartar</button>
+      <button id="btn-thread-menu" class="btn small" aria-label="Opções do chat" hidden>⋯</button>
     </div>
     <div id="private-note" class="note" hidden>🔒 <b>Privado.</b> Fica só na memória do PC, não aparece no Studio do PC nem em outros aparelhos e some ao fechar o app, desparear ou desligar a ponte. Toque em <b>Salvar</b> para guardar e sincronizar.</div>
     <div id="messages" class="messages"></div>
-    <div id="chat-progress" class="muted small" hidden></div>
+    <div id="chat-progress" class="msg run" hidden aria-live="polite"></div>
     <form id="composer" class="composer">
+      <button type="button" id="chat-model" class="model-button small"></button>
       <div id="ref-box" class="ref" hidden>
         <img id="ref-preview" alt="Referência">
-        <div class="ref-modes">
+        <span id="ref-name" class="ref-name"></span>
+        <div class="ref-modes" id="ref-modes">
           <label><input type="radio" name="ref-mode" value="preserve" checked> Preservar a pessoa</label>
           <label><input type="radio" name="ref-mode" value="reinterpret"> Nova composição</label>
         </div>
         <button type="button" id="btn-ref-remove" class="btn small">Remover</button>
       </div>
-      <textarea id="prompt" rows="3" maxlength="4000" placeholder="Descreva o que deseja gerar…"></textarea>
+      <textarea id="prompt" rows="2" maxlength="4000" placeholder="Escreva seu pedido…"></textarea>
       <div class="actions">
-        <label class="btn small" id="ref-pick">📎 Referência<input type="file" id="ref-file" accept="image/*" hidden></label>
+        <button type="button" class="btn small" id="ref-pick">📎 Anexar</button>
+        <input type="file" id="ref-file" hidden>
         <button type="button" id="btn-cancel-chat" class="btn small danger" hidden>Parar</button>
         <button type="submit" id="btn-send" class="btn primary">Gerar</button>
       </div>
@@ -169,6 +201,21 @@
         <input id="new-host" inputmode="decimal" autocomplete="off">
       </label>
       <button id="btn-save-host" class="btn">Salvar endereço</button>
+    </div>
+    <div class="card" id="pc-settings">
+      <h2>Ajustes do Studio no PC</h2>
+      <label>Onde o modelo roda
+        <select id="set-engine"><option value="colab">Google Colab com CCUs</option><option value="local">Este PC (Ollama)</option><option value="ssh">Servidor por SSH</option><option value="api">API paga</option></select>
+      </label>
+      <label>Modelo fora do Colab <input id="set-engine-model" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button id="btn-engine-save" class="btn small">Usar esta opção</button>
+      <label class="check"><input type="checkbox" id="set-memory"> Memória compartilhada entre os agentes</label>
+      <label class="check"><input type="checkbox" id="set-sync"> Sincronizar pela conta Google</label>
+      <label class="check"><input type="checkbox" id="set-mirror"> Mostrar os chats fora de casa, pela conta Google</label>
+      <p id="pc-sync-note" class="muted small" hidden>Para sincronizar, entre com a conta Google no Studio do PC, em Vínculos.</p>
+      <div class="pair"><label>Saldo manual (CCU) <input id="set-balance" type="number" inputmode="decimal" min="0" step="0.01"></label>
+        <button id="btn-balance-save" class="btn small">Salvar saldo</button></div>
+      <p id="pc-settings-note" class="muted small">Só no PC: senhas, tokens e chaves, cadastro 18+, contas Google, arquivos do projeto, pareamento e atualização do Studio.</p>
     </div>
     <div class="card">
       <h2>Sobre</h2>
@@ -190,7 +237,9 @@
     <button data-screen="settings">⚙️<span>Ajustes</span></button>
   </nav>
 
+  <dialog id="sheet" class="sheet"><div class="list-head"><h2 id="sheet-title"></h2><button id="sheet-close" class="btn small">Fechar</button></div><div id="sheet-body" class="sheet-body"></div></dialog>
   <div id="toast" class="toast" hidden></div>
+  <script src="shared.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

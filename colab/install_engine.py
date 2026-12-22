@@ -74,6 +74,7 @@ def install_verified_ollama() -> None:
     size = 0
     with tempfile.TemporaryDirectory(dir="/usr/local") as temp:
         archive = os.path.join(temp, "ollama.tar.zst")
+        started = last = time.monotonic()
         with urllib.request.urlopen(OLLAMA_URL, timeout=45) as response, open(archive, "wb") as out:
             while chunk := response.read(1024 * 1024):
                 size += len(chunk)
@@ -81,6 +82,14 @@ def install_verified_ollama() -> None:
                     raise RuntimeError("O pacote do Ollama ultrapassou o tamanho esperado.")
                 digest.update(chunk)
                 out.write(chunk)
+                now = time.monotonic()
+                if now - last >= 1:
+                    last, speed = now, size / (now - started)
+                    emit_progress("installing_ollama", 33.0 + 5 * size / OLLAMA_BYTES,
+                                  f"Baixando o Ollama {OLLAMA_VERSION}: {size / 1024**3:.2f} / "
+                                  f"{OLLAMA_BYTES / 1024**3:.2f} GB",
+                                  eta_seconds=int((OLLAMA_BYTES - size) / speed), bytes_done=size,
+                                  bytes_total=OLLAMA_BYTES, speed_mbps=speed / 1024**2)
         if size != OLLAMA_BYTES or digest.hexdigest() != OLLAMA_SHA256:
             raise RuntimeError("Falha na verificação de integridade do pacote do Ollama.")
         emit_progress("installing_ollama", 38.0, "SHA-256 confirmado. Extraindo o Ollama…")
@@ -107,7 +116,7 @@ def ensure_ollama_daemon_running(context_length: int, port: int = 11434) -> None
     except Exception:
         pass
 
-    emit_progress("installing_ollama", 41.0, "Iniciando daemon `ollama serve` em 127.0.0.1:11434...", eta_seconds=5)
+    emit_progress("installing_ollama", 41.0, "Iniciando daemon `ollama serve` em 127.0.0.1:11434...")
     env = dict(os.environ)
     env["OLLAMA_HOST"] = f"127.0.0.1:{port}"
     env["OLLAMA_NO_CLOUD"] = "1"
@@ -226,25 +235,21 @@ def pull_and_verify_model(model_id: str, context_length: int, port: int = 11434)
             size_bytes = int(item.get("size") or 0)
             break
 
-    # Estima tempo de carga para VRAM (~90 MB/s típico do disco da VM para a VRAM no cold-start)
-    est_vram_load_sec = max(12, int((size_bytes / (1024 * 1024)) / 85)) if size_bytes > 0 else 35
+    # O Ollama não informa quanto já carregou: mostre o tempo real, sem porcentagem inventada.
+    size_label = f" ({size_bytes / 1024**3:.1f} GB)" if size_bytes > 0 else ""
     stop_warmup_hb = threading.Event()
 
     def _warmup_heartbeat() -> None:
         t_w0 = time.monotonic()
         while not stop_warmup_hb.wait(1.5):
             el = time.monotonic() - t_w0
-            frac = min(0.95, el / max(1.0, est_vram_load_sec))
-            pct = 89.0 + (frac * 8.0)  # 89% -> 96.6%
-            rem = max(3, int(est_vram_load_sec - el))
             emit_progress(
                 "warming_vram",
-                pct,
-                f"Carregando {model_id} na VRAM da GPU e validando Tool Calling ({int(el)}s decorridos)...",
-                eta_seconds=rem,
+                89.0,
+                f"Carregando {model_id}{size_label} na GPU e testando uma resposta há {int(el)} s",
             )
 
-    emit_progress("warming_vram", 89.0, f"Alocando pesos de {model_id} na VRAM da GPU...", eta_seconds=est_vram_load_sec)
+    emit_progress("warming_vram", 89.0, f"Carregando {model_id}{size_label} na GPU…")
     hb_thread = threading.Thread(target=_warmup_heartbeat, daemon=True)
     hb_thread.start()
 
@@ -296,7 +301,7 @@ def pull_and_verify_model(model_id: str, context_length: int, port: int = 11434)
             tool_ok = False
 
     result = "Chamada de ferramenta validada." if tool_ok else "Chamada de ferramenta não confirmada."
-    emit_progress("warming_vram", 97.5, f"Modelo {model_id} carregado. {result}", eta_seconds=3)
+    emit_progress("warming_vram", 97.5, f"Modelo {model_id} carregado. {result}")
     return {
         "model": model_id,
         "digest": digest,

@@ -1,5 +1,20 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Studio 1.5.0 · Andamento real, anexos e celular como espelho · 22/12/2026
+
+A versão troca a porcentagem fixa em 0% por etapas medidas na VM, mantém **Anexar** visível em todos os modelos, mostra o que cada um lê e dá ao celular as funções do PC. Inclui a correção de saldo descrita abaixo.
+
+- **Origem do problema.** O worker só informava andamento após o primeiro passo da geração. Abrir bibliotecas, carregar pesos e ler o texto não apareciam. O registro da tentativa relatada não permite dizer em qual dessas etapas ela ficou.
+- **Leitura de imagens.** Conferida em 22/12/2026 nas páginas do Ollama: Qwen3.5 9B, Qwen3.8 27B, Qwen4 e Devstral Small 2 aceitam imagens. Os outros modelos de chat do catálogo leem só texto.
+- **Verificação.** A CI local passou com testes novos de etapas, sinal da VM, previsão, anexos, rotas negadas ao celular, conversas privadas e envio dos chats ao Drive. As telas do PC e do celular foram conferidas no navegador com um Colab simulado: geração, troca de modelo, renomeação e resposta de texto passaram nos dois sentidos.
+- **Pendente.** Medir as etapas em uma GPU real, com autorização de uso de CCUs, e testar o APK em um aparelho.
+
+## Reconciliação local de CCUs · 22/12/2026
+
+Após um intervalo maior que o limite de uma sessão, o Studio separa uma queda de saldo do consumo do projeto quando as duas leituras oficiais da mesma conta indicam inatividade e não há evidência de uso pelo Studio. Se houver falha na consulta de sessões, trabalho em andamento ou dados insuficientes, o cálculo permanece conservador. O painel preserva a diferença sem atribuir sua causa e deixa de repetir a recusa anterior quando o único motivo era um teto já recomposto. O saldo oficial e a reserva continuam valendo.
+
+A CI local passou com 210 testes Python e 4 JavaScript. Cinco casos novos cobrem a diferença sem atribuição, a reserva, sessões registradas, intervalos curtos, falha de consulta e a exibição do aviso. A validação não iniciou máquinas. Publicada na versão 1.5.0.
+
 ## Atualização de instalações 1.3 no Windows · 22/12/2026
 
 A etapa de importação da versão 1.4.0 falhava quando o instalador encontrava o modelo antigo de settings.toml. O carregador agora reconhece os caminhos padrão das duas versões e mantém as pastas personalizadas. A correção não reescreve o arquivo local nem transfere o banco de dados.

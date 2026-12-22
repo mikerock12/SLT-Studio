@@ -13,6 +13,7 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 & $Uv sync --frozen --python $Python
 node --check src/aihub/web/app.js
-node --test tests/catalog.test.cjs tests/app_boot.test.cjs
+node --check android/assets/app.js
+node --test tests/catalog.test.cjs tests/app_boot.test.cjs tests/shared.test.cjs
 & "$env:UV_PROJECT_ENVIRONMENT\Scripts\python.exe" -m pytest -p no:cacheprovider --basetemp "$env:TEMP\run-$([guid]::NewGuid().ToString('N'))"
 if (-not (Test-Path "$env:UV_PROJECT_ENVIRONMENT\Scripts\SmellsLikeTech-AIHub.exe")) { throw "Ponto de entrada do Studio ausente" }

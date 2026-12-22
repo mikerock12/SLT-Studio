@@ -64,7 +64,7 @@ foreach ($dir in @("$Root\build", $work, $assets)) {
   if ((Test-Path -LiteralPath $dir) -and (Get-Item -LiteralPath $dir).LinkType) { throw "Destino inválido." }
 }
 $null = New-Item -ItemType Directory -Force $assets
-if ((Get-ChildItem -LiteralPath $assets -Force | Where-Object Name -ne 'studio.json') -or
+if ((Get-ChildItem -LiteralPath $assets -Force | Where-Object Name -notin 'studio.json', 'shared.js') -or
     (Get-ChildItem "$Android\assets" -Recurse -Force -Filter '*oauth*')) { throw "Arquivos inesperados nos assets." }
 if (-not $NotebookUrl) {
   $origin = (& git -C $Root remote get-url origin 2>$null)
@@ -79,6 +79,8 @@ if ($NotebookUrl -and -not $NotebookUrl.StartsWith("https://colab.research.googl
 }
 @{ colab_notebook_url = $NotebookUrl; android_oauth = $AndroidOAuth.IsPresent } |
   ConvertTo-Json | Set-Content -Encoding utf8NoBOM (Join-Path $assets "studio.json")
+# Mesmas regras de andamento e de anexos do painel do PC.
+Copy-Item -LiteralPath (Join-Path $Root "src\aihub\web\shared.js") -Destination (Join-Path $assets "shared.js") -Force
 
 Write-Host "Compilando o aplicativo Android…"
 $oldHome = $env:ANDROID_HOME

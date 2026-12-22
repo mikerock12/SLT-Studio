@@ -19,6 +19,7 @@ from aihub.providers.openai_compatible import (
     inspect_chat_completion_metrics,
     validate_and_normalize_chat_request,
 )
+from aihub.progress import StageTracker
 from aihub.settings import AppSettings, sanitize_obj, sanitize_text, win_no_window_kwargs
 from aihub import ai_memory, hf_access, media as multimedia
 from aihub.conversations import Conversations
@@ -370,6 +371,18 @@ def get_workspace_git_recent_commits(workspace_root: Path, limit: int = 12) -> d
         return {"is_git": True, "commits": f"Erro git log: {sanitize_text(str(exc))}"}
 
 
+TOOL_LABELS = {
+    "list_project_files": "Listando os arquivos do projeto",
+    "read_project_file": "Lendo um arquivo do projeto",
+    "search_in_project": "Buscando no projeto",
+    "git_recent_commits": "Lendo os commits recentes",
+    "git_workspace_diff": "Lendo as alterações do Git",
+    "propose_file_patch": "Preparando uma proposta de edição",
+    "propose_file_edit": "Preparando uma proposta de arquivo",
+    "propose_terminal_command": "Preparando uma proposta de comando",
+    "search_project_memory": "Consultando a memória do projeto",
+}
+
 STUDIO_AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -604,6 +617,7 @@ class StudioEngine(Conversations):
         install_script = self.settings.root_dir / "colab" / "install_engine.py"
 
         def _on_swap_prog(pdoc: dict[str, Any]) -> None:
+            self.supervisor.note_vm_signal()
             self.supervisor._update_progress(
                 state="switching_model",
                 stage=str(pdoc.get("stage") or "pulling_model"),
@@ -797,6 +811,7 @@ class StudioEngine(Conversations):
         intermediate_notes: list[str] = []
         total_prompt_tokens = 0
         total_completion_tokens = 0
+        asked = history_msgs[-1] if history_msgs else {}
         t0 = time.monotonic()
         final_answer = ""
         job_status = "succeeded"
@@ -804,6 +819,7 @@ class StudioEngine(Conversations):
         max_steps = 18
 
         current_step_num = 1
+        track = StageTracker(progress)
         try:
             for _step in range(max_steps):
                 current_step_num = _step + 1
@@ -818,8 +834,11 @@ class StudioEngine(Conversations):
                     break
 
                 self._compact_conversation_for_context(conversation, snap.max_context_length)
-                progress.update(step=current_step_num, percent=min(99, round(100 * current_step_num / max_steps)),
-                                detail=f"Etapa {current_step_num} de {max_steps} · Gerando resposta com {model_id}…")
+                # O tamanho da resposta é decisão do modelo: não há porcentagem nem previsão honesta.
+                place = f"Etapa {current_step_num} · " if current_step_num > 1 else ""
+                track.stage(f"read{current_step_num}", "Modelo lendo o pedido" if current_step_num == 1 else
+                            "Modelo lendo os resultados", f"{place}{model_id} lendo o pedido na GPU · nenhum token ainda",
+                            step=current_step_num, tokens=0, tokens_per_second=None)
                 prefix = "\n\n".join(filter(None, [previous, *intermediate_notes]))
                 last_flush = 0.0
 
@@ -830,6 +849,26 @@ class StudioEngine(Conversations):
                         progress.update(partial_note="\n\n".join(filter(None, [prefix, text])))
                         last_flush = current
 
+                count, first, shown = 0, 0.0, 0.0
+
+                def tick(kind):
+                    """Cada evento do Ollama traz um token: contagem e ritmo medidos, não estimados."""
+                    nonlocal count, first, shown
+                    now = time.monotonic()
+                    count += 1
+                    first = first or now
+                    if count > 1 and now - shown < 0.5:
+                        return
+                    shown = now
+                    speed = round((count - 1) / (now - first), 1) if now - first >= 1 else None
+                    names = {"reasoning": ("think", "Modelo raciocinando"), "tool": ("call", "Modelo escolhendo uma ferramenta")}
+                    name, label = names.get(kind, ("write", "Modelo escrevendo"))
+                    pace = f" · {speed} tokens/s".replace(".", ",") if speed else ""
+                    track.signal()
+                    track.stage(f"{name}{current_step_num}", label, f"{place}{label} · {count} tokens{pace}",
+                                tokens=count, tokens_per_second=speed)
+
+                partial.tick = tick
                 req_payload = validate_and_normalize_chat_request(
                     {
                         "model": model_id,
@@ -843,6 +882,13 @@ class StudioEngine(Conversations):
                     max_context_length=snap.max_context_length,
                     max_output_tokens=snap.max_output_tokens,
                 )
+                if reference:
+                    # A imagem entra só no pedido enviado: não conta como texto nem fica na conversa.
+                    url = f"data:{multimedia.image_type(reference)};base64,{reference}"
+                    req_payload["messages"] = [
+                        {**m, "content": [{"type": "text", "text": m["content"]},
+                                          {"type": "image_url", "image_url": {"url": url}}]} if m is asked else m
+                        for m in req_payload["messages"]]
 
                 status_code, body, _lat = await self.supervisor.forward_inference_request(
                     method="POST",
@@ -899,7 +945,8 @@ class StudioEngine(Conversations):
                     except Exception:
                         args = {}
 
-                    progress.update(detail=f"Etapa {current_step_num} de {max_steps} · Executando ferramenta…")
+                    label = TOOL_LABELS.get(fn_name, "Executando uma ferramenta neste PC")
+                    track.stage(f"tool{len(tool_events)}", label, f"{place}{label}…")
 
                     tool_result, ev_summary, new_act_id = await asyncio.to_thread(
                         self._execute_studio_tool,
@@ -945,6 +992,7 @@ class StudioEngine(Conversations):
                 + ("Envie outra mensagem para continuar." if private else "Reconecte o mesmo modelo e selecione **Continuar** em Trabalhos.")
             )
 
+        track.finish()
         wall_sec = round(time.monotonic() - t0, 2)
         tps = round(total_completion_tokens / wall_sec, 1) if wall_sec > 0 and total_completion_tokens > 0 else None
 

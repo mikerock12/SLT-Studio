@@ -18,7 +18,7 @@ from typing import Any, Callable
 import httpx
 
 from aihub.budget import ParsedUsage, parse_colab_usage_output
-from aihub.providers.chat_stream import ChatStream
+from aihub.providers.chat_stream import ChatStream, streaming_body
 from aihub.settings import ALLOWED_COLAB_GPUS, AppSettings, sanitize_text, win_no_window_kwargs
 from aihub.storage import apply_local_user_acl, to_utc_iso, utc_now
 
@@ -746,7 +746,7 @@ class ColabBackend:
         req_envelope = {
             "method": method.upper(),
             "url": f"http://127.0.0.1:{self.settings.colab.remote_ollama_port}{remote_path}",
-            "body": {**json_body, "stream": True} if on_partial else json_body,
+            "body": streaming_body(json_body) if on_partial else json_body,
             "timeout": max(5.0, timeout - 10.0),
         }
         b64_payload = base64.b64encode(json.dumps(req_envelope).encode("utf-8")).decode("ascii")
