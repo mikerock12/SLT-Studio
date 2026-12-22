@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=SmellsLikeTech.AIHub.Studio
 AppName=Smells Like Tech AI Hub Studio
-AppVersion=1.4.0
+AppVersion=1.4.1
 AppPublisher=Smells Like Tech
 DefaultDirName={code:DefaultDir}
 DisableDirPage=no
@@ -11,7 +11,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=studio.ico
 UninstallDisplayIcon={app}\scripts\studio.ico
 OutputDir=..\dist
-OutputBaseFilename=SmellsLikeTech-AIHub-Setup-1.4.0
+OutputBaseFilename=SmellsLikeTech-AIHub-Setup-1.4.1
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern

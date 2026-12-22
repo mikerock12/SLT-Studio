@@ -19,7 +19,9 @@ Exceções mínimas documentadas no disco `C:`:
 
 ### Instalação por usuário
 
-Abra **SmellsLikeTech-AIHub-Setup-1.4.0.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
+Se você já usa a versão 1.3 ou se a instalação da 1.4.0 parou ao configurar as dependências, feche o Studio e instale a 1.4.1 na mesma pasta. O aplicativo reconhece os caminhos padrão antigos e preserva o arquivo de configuração e o banco de conversas.
+
+Abra **SmellsLikeTech-AIHub-Setup-1.4.1.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
 
 Cada instalação usa sua própria pasta state e configurações. Para manter seu histórico existente, use o atalho SmellsLikeTech-AIHub.lnk no checkout. Feche uma instalação antes de abrir outra, pois ambas usam as mesmas portas locais. O executável gráfico padrão é .venv\Scripts\SmellsLikeTech-AIHub.exe. O ícone aparece nos atalhos e na janela nativa. No Explorer o binário interno pode mostrar o ícone genérico do Python. Os arquivos não têm assinatura comercial.
 
