@@ -154,7 +154,7 @@ def test_phone_lists_pc_chats_and_keeps_private_chats_per_device(bridge, monkeyp
         return httpx.Client(base_url=base, headers={"Authorization": "Bearer " + token}, verify=False, timeout=20)
 
     a, b = phone("POCO"), phone("Tablet")
-    assert a.get("/m/hello").json()["api"] == 2
+    assert a.get("/m/hello").json()["api"] == 3
     pc_list = lambda: [t["id"] for t in client.get("/api/studio/threads").json()["threads"]]  # noqa: E731
     # Chat criado no PC aparece no celular; chat criado no celular aparece no PC.
     pc_tid = client.post("/api/studio/threads", json={"workspace": "", "title": "Do PC"}).json()["id"]
@@ -189,8 +189,8 @@ def test_phone_lists_pc_chats_and_keeps_private_chats_per_device(bridge, monkeyp
     assert saved.startswith("thr_") and saved in pc_list()
     assert client.get(f"/api/studio/threads/{saved}").json()["messages"][-1]["role"] == "assistant"
     assert a.get(f"/m/threads/{tid}").status_code == 404
-    # Pelo celular não se apaga chat salvo; privados podem ser descartados.
-    assert a.delete(f"/m/threads/{saved}").status_code == 403 and saved in pc_list()
+    # O celular é espelho do PC: apagar aqui apaga lá também.
+    assert a.delete(f"/m/threads/{saved}").json()["ok"] and saved not in pc_list()
     other = a.post("/m/threads", json={"private": True}).json()["id"]
     assert a.delete(f"/m/threads/{other}").json()["ok"]
     assert a.get(f"/m/threads/{other}").status_code == 404
@@ -205,3 +205,71 @@ def test_phone_lists_pc_chats_and_keeps_private_chats_per_device(bridge, monkeyp
     client.post("/api/mobile/disable")
     assert gw.studio._memory.execute("SELECT COUNT(*) FROM studio_threads WHERE id=?", (p3,)).fetchone()[0] == 0
     a.close(); b.close()
+
+
+def test_panel_mirror_is_limited_to_the_allowed_routes(bridge, tmp_path):
+    client, sup, gw, base = bridge
+    assert httpx.get(base + "/m/pc/studio/threads", verify=False).status_code == 401
+
+    def phone(name):
+        code = client.post("/api/mobile/pair-code").json()["code"]
+        token = pair(base, code, gw.fingerprint, name).json()["token"]
+        return httpx.Client(base_url=base, headers={"Authorization": "Bearer " + token}, verify=False, timeout=20)
+
+    a, b = phone("POCO"), phone("Tablet")
+    denied = [("GET", x) for x in ("overview", "studio/workspace/read-file", "mobile/status", "profile", "export/json",
+                                   "studio/threads/../../overview", "preferences/../mobile/status", "%2e%2e/api/overview")]
+    denied += [("POST", x) for x in ("session/start", "session/start-async", "mobile/pair-code", "mobile/disable", "engines/key",
+                                     "hf/token", "profile", "update/install", "google/login", "studio/workspace/write-file",
+                                     "studio/projects/pick-folder", "session/drive-link/x")]
+    for method, path in denied:
+        assert a.request(method, "/m/pc/" + path, json={} if method == "POST" else None).status_code == 404, path
+
+    tid = client.post(ROOT + "threads", json={"workspace": "", "title": "Do PC"}).json()["id"]
+    assert a.post(f"/m/pc/studio/threads/{tid}/rename", json={"title": " Novo  nome "}).json()["title"] == "Novo nome"
+    assert client.get(ROOT + "threads/" + tid).json()["thread"]["title"] == "Novo nome"
+    # Privados do PC e de outro celular continuam invisíveis pelo espelho.
+    pc_private = client.post(ROOT + "threads", json={"workspace": "", "private": True}).json()["id"]
+    mine = a.post("/m/threads", json={"private": True}).json()["id"]
+    assert pc_private.startswith("tmp_")
+    assert a.get("/m/pc/studio/threads/" + pc_private).status_code == 404
+    assert b.get("/m/pc/studio/threads/" + mine).status_code == 404
+    assert a.get("/m/pc/studio/threads/" + mine).status_code == 200
+    assert pc_private not in a.get("/m/pc/studio/threads").text and mine not in b.get("/m/pc/studio/threads").text
+
+    # Ajustes do modelo valem nos dois aparelhos.
+    saved = a.post("/m/pc/preferences/models", json={"model_id": Z_IMAGE, "values": {"steps": 7}})
+    assert saved.status_code == 200 and client.get("/api/overview").json()["model_settings"][Z_IMAGE] == {"steps": 7}
+    assert a.get("/m/models").json()["settings"][Z_IMAGE] == {"steps": 7}
+    assert a.post("/m/pc/preferences/models", json={"model_id": Z_IMAGE, "values": {"x": 7}}).status_code == 400
+    # Ligar o espelho dos chats não desliga a sincronização, e o contrário também não.
+    a.post("/m/pc/sync/mirror", json={"enabled": True})
+    assert a.get("/m/pc/sync/status").json()["mirror_chats"] is True
+    a.close(); b.close()
+
+
+def test_phone_sees_vision_and_sends_image_to_chat(bridge, tmp_path):
+    client, sup, gw, base = bridge
+    seen = []
+    sup.colab.relay_http_via_colab_exec = lambda *x: seen.append(x[3]) or (200, {"choices": [{"message": {"content": "um gato"}}]})
+    code = client.post("/api/mobile/pair-code").json()["code"]
+    h = httpx.Client(base_url=base, headers={"Authorization": "Bearer " + pair(base, code, gw.fingerprint).json()["token"]},
+                     verify=False, timeout=20)
+    models = {x["id"]: x for x in h.get("/m/models").json()["models"]}
+    assert models["qwen3.5:9b"]["vision"] and not models["gpt-oss:20b"]["vision"]
+    (tmp_path / "app").mkdir()
+    tid = h.post("/m/threads", json={"workspace": str(tmp_path / "app")}).json()["id"]
+    assert h.get("/m/threads").json()["threads"][0]["project"] == "app"
+    assert h.post("/m/chat", json={"thread_id": tid, "message": "o que é?", "reference": PNG}).status_code == 202
+    for _ in range(200):
+        if not h.get(f"/m/chat/progress?thread_id={tid}").json().get("active"):
+            break
+        time.sleep(.05)
+    detail = h.get(f"/m/threads/{tid}").json()
+    assert detail["messages"][0]["attachment"] == "image" and detail["messages"][-1]["content"] == "um gato"
+    asked = seen[-1]["messages"][-1]["content"]
+    assert [x["type"] for x in asked] == ["text", "image_url"] and PNG[:40] in asked[1]["image_url"]["url"]
+    assert PNG[:40] not in str(detail)  # a imagem não fica guardada no histórico
+    bad = h.post("/m/chat", json={"thread_id": tid, "message": "x", "reference": "bmFvIGUgaW1hZ2Vt"})
+    assert bad.status_code == 400
+    h.close()

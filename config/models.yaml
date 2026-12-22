@@ -43,6 +43,7 @@ models:
     initial_safe_context: 16384
     min_free_vram_gib: 9.5
     recommended_vram_gib: 12.0
+    vision: true
     supports_tools: true
     supports_responses_api_via_gateway: true
     chat_template_parser: "qwen3.5-renderer-tools-thinking"
@@ -94,6 +95,7 @@ models:
     initial_safe_context: 16384
     min_free_vram_gib: 19.5
     recommended_vram_gib: 22.5
+    vision: true
     supports_tools: true
     supports_responses_api_via_gateway: true
     chat_template_parser: "mistral-tools"
@@ -116,6 +118,7 @@ models:
     initial_safe_context: 16384
     min_free_vram_gib: 21.5
     recommended_vram_gib: 24.0
+    vision: true
     supports_tools: true
     supports_responses_api_via_gateway: true
     chat_template_parser: "qwen3.8-thinking-tools"
@@ -160,6 +163,7 @@ models:
     initial_safe_context: 16384
     min_free_vram_gib: 44.0
     recommended_vram_gib: 48.0
+    vision: true
     supports_tools: true
     supports_responses_api_via_gateway: true
     chat_template_parser: "qwen4-tools"

@@ -7,8 +7,10 @@ essa pasta) e lê o arquivo do outro. Arquivos:
 * ``device-pc.json`` e ``device-android.json``: ligado/desligado (pela hora da última
   gravação), máquina do Colab, modelo, saldo e trabalhos em andamento.
 * ``commands-pc.json``: pedidos que o celular faz ao PC (parar um trabalho, parar a
-  máquina, mandar mensagem num chat, trocar de modelo). O PC executa pelas mesmas
+  máquina, mandar mensagem num chat, trocar de modelo, simular e confirmar uma GPU). O PC executa pelas mesmas
   travas do painel (orçamento, uncensored, bloqueio de menores) e registra a resposta.
+* ``chats-pc.json``: títulos e textos dos chats salvos recentes. Só existe com a opção
+  "Mostrar os chats no celular" ligada no PC; desligar esvazia o arquivo.
 
 Um aparelho conta como desligado quando não grava há mais de ``OFFLINE_AFTER_S``.
 """
@@ -30,7 +32,9 @@ OFFLINE_AFTER_S = 90
 MAX_COMMANDS = 50
 DRIVE_PAUSE = ("Sincronização pausada. Confira o acesso e a cota gratuita do Drive. "
                "Para tentar novamente, desligue e ligue a sincronização.")
-ALLOWED_ACTIONS = {"stop_job", "resume_job", "stop_session", "send_message", "switch_model", "refresh_usage"}
+ALLOWED_ACTIONS = {"stop_job", "resume_job", "stop_session", "send_message", "switch_model", "refresh_usage",
+                   "new_chat", "rename_chat", "delete_chat", "plan_session", "start_session", "cancel_connect"}
+MAX_CHATS_BYTES = 400 * 1024
 
 
 def now_iso() -> str:
@@ -47,6 +51,9 @@ def public_job(thread_id: str, progress: dict[str, Any]) -> dict[str, Any]:
         detail = "Interrompendo"
     elif not progress.get("active"):
         detail = "Encerrado"
+    elif progress.get("phase_label"):
+        # Texto fixo do Studio (etapa em execução), sem nomes de arquivos nem argumentos.
+        detail = str(progress["phase_label"])[:90]
     elif progress.get("media") and not step:
         detail = "Gerando mídia"
     elif step and total:
@@ -56,7 +63,8 @@ def public_job(thread_id: str, progress: dict[str, Any]) -> dict[str, Any]:
     return {"thread_id": thread_id, "active": bool(progress.get("active")), "detail": detail,
             "resumable": bool(progress.get("resumable")), "attempts": progress.get("attempts", 1),
             "request_id": progress.get("request_id", ""),
-            "step": step, "max_steps": total, "percent": pct}
+            "step": step, "max_steps": total, "percent": pct,
+            "eta_seconds": progress.get("eta_seconds"), "elapsed_seconds": progress.get("elapsed_seconds")}
 
 
 def is_online(doc: dict[str, Any] | None, now: float | None = None) -> bool:
@@ -80,7 +88,7 @@ def validate_command(cmd: Any) -> dict[str, Any] | None:
     if not isinstance(args, dict):
         return None
     clean = {}
-    for key in ("thread_id", "request_id", "model_id", "message", "gpu"):
+    for key in ("thread_id", "request_id", "model_id", "message", "gpu", "plan_id"):
         if key in args:
             value = args[key]
             if not isinstance(value, str) or len(value) > (4000 if key == "message" else 128):
@@ -153,11 +161,14 @@ class DeviceSync:
     """Laço do PC: publica o estado, lê o celular e executa os pedidos dele."""
 
     def __init__(self, store: DriveAppData, *, snapshot: Callable[[], dict[str, Any]],
-                 execute: Callable[[dict[str, Any]], dict[str, Any]], log: Callable[[str], None] = lambda m: None) -> None:
+                 execute: Callable[[dict[str, Any]], dict[str, Any]], log: Callable[[str], None] = lambda m: None,
+                 chats: Callable[[], list[dict[str, Any]] | None] = lambda: None) -> None:
         self.store = store
         self._snapshot = snapshot
         self._execute = execute
         self._log = log
+        self._chats = chats
+        self._chats_sent: str | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.peer: dict[str, Any] | None = None
@@ -183,12 +194,31 @@ class DeviceSync:
             self._done.append(cmd["id"])
             ok = bool(result.get("ok", True))
             self._results[cmd["id"]] = {"ok": ok, "error": "" if ok else "Confira o pedido no PC."}
+            if ok and isinstance(result.get("data"), dict):
+                self._results[cmd["id"]]["data"] = result["data"]
             self._log(f"Pedido do celular: {cmd['action']} → {'ok' if result.get('ok') else 'recusado'}")
         state = self._snapshot()
         acks = self._done[-MAX_COMMANDS:]
         state.update(device="pc", online=True, updated_at=now_iso(), acks=acks, channel=self.channel,
                      results={k: self._results[k] for k in acks if k in self._results})
+        self._publish_chats()
         self.store.write("device-pc.json", state)
+
+    def _publish_chats(self) -> None:
+        """Grava os chats só quando mudam. Desligada a opção, esvazia o que já foi enviado."""
+        chats = self._chats()
+        if chats is None:
+            if self._chats_sent != "":
+                if self.store.read("chats-pc.json"):
+                    self.store.write("chats-pc.json", {})
+                self._chats_sent = ""
+            return
+        while len(chats) > 1 and len(json.dumps(chats, ensure_ascii=False).encode()) > MAX_CHATS_BYTES:
+            chats = chats[:-1]
+        text = json.dumps(chats, ensure_ascii=False)
+        if text != self._chats_sent:
+            self.store.write("chats-pc.json", {"updated_at": now_iso(), "chats": chats})
+            self._chats_sent = text
 
     def peer_status(self) -> dict[str, Any]:
         return {"online": is_online(self.peer), "state": self.peer or {}, "last_error": self.last_error}

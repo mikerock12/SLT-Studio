@@ -27,11 +27,16 @@ DEFAULTS: dict[str, Any] = {
     # Integração com o ai-memory (memória compartilhada entre agentes e projetos).
     "memory": {"enabled": False},
     # Sincronização PC/celular pela pasta oculta do app no Google Drive.
-    "sync": {"enabled": False},
+    # `mirror_chats` leva também títulos e textos dos chats salvos. Só liga por escolha da pessoa.
+    "sync": {"enabled": False, "mirror_chats": False},
     # Padrão: Google Colab com CCUs. As demais opções só valem por escolha explícita.
     "engine": {"target": "colab", "model": "", "provider": "",
                "ssh": {"host": "", "user": "", "port": 22, "key": ""}},
+    # Ajustes numéricos por modelo, os mesmos no PC e no celular.
+    "models": {},
 }
+MODEL_FIELDS = {"temperature", "top_p", "max_tokens", "context", "steps", "cfg", "width", "height",
+                "seed", "frames", "fps", "drive_cache"}
 
 
 def _path(settings) -> Path:
@@ -45,7 +50,9 @@ def load(settings) -> dict[str, Any]:
         stored = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(stored, dict):
             for key, value in stored.items():
-                if key in data and isinstance(value, dict):
+                if key == "models" and isinstance(value, dict):
+                    data[key] = {k: v for k, v in value.items() if isinstance(v, dict)}
+                elif key in data and isinstance(value, dict):
                     data[key].update({k: v for k, v in value.items() if k in data[key]})
     except (OSError, ValueError):
         pass
@@ -84,6 +91,28 @@ def update(settings, section: str, value: dict[str, Any]) -> dict[str, Any]:
         data[section] = value
         _save(settings, data)
     return data
+
+
+def set_model(settings, model_id: str, values: dict[str, Any]) -> dict[str, Any]:
+    """Guarda os ajustes numéricos de um modelo. Vazio volta aos padrões."""
+    if set(values) - MODEL_FIELDS or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and -1 <= v <= 2 ** 32 for v in values.values()):
+        raise ValueError("Ajuste de modelo inválido.")
+    with _LOCK:
+        data = load(settings)
+        data["models"].pop(model_id, None)
+        if values:
+            data["models"][model_id] = values
+        _save(settings, data)
+    return data["models"]
+
+
+def generation_values(settings, model_id: str, *, media: bool) -> dict[str, Any]:
+    """Ajustes salvos que valem para um pedido deste modelo."""
+    saved = load(settings)["models"].get(model_id) or {}
+    chat = ("temperature", "top_p", "max_tokens")
+    return {k: v for k, v in saved.items()
+            if (k not in (*chat, "context", "drive_cache") if media else k in chat)}
 
 
 # --- Cadastro local (nome e data de nascimento), cifrado com DPAPI ---------------------

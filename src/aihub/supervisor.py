@@ -77,6 +77,7 @@ class HubSupervisor:
         self._drive_choice = "skip"
         self._cancel_requested = threading.Event()
         self._conn_started_monotonic: float | None = None
+        self._vm_signal_monotonic: float | None = None
         self._conn_progress: dict[str, Any] = self._build_idle_progress()
 
     @property
@@ -201,6 +202,8 @@ class HubSupervisor:
             snap["steps"] = [dict(s) for s in (self._conn_progress.get("steps") or [])]
             if self._conn_started_monotonic is not None and snap["state"] in ("connecting", "switching_model"):
                 snap["elapsed_seconds"] = int(max(0.0, time.monotonic() - self._conn_started_monotonic))
+                if self._vm_signal_monotonic is not None:
+                    snap["signal_age_seconds"] = int(time.monotonic() - self._vm_signal_monotonic)
         # Uma recusa antiga deixa de representar o orçamento após reconciliação
         # ou quando o gasto sai da janela móvel. Preserve outros erros.
         result = snap.get("last_result") or {}
@@ -232,6 +235,21 @@ class HubSupervisor:
                     }
                 )
         return sanitize_obj(snap)
+
+    def note_vm_signal(self, machine: dict[str, int] | None = None) -> None:
+        """A VM respondeu agora durante a preparação. `machine` traz o uso real de GPU e RAM."""
+        with self._progress_lock:
+            self._vm_signal_monotonic = time.monotonic()
+            if machine:
+                self._conn_progress["machine"] = machine
+
+    def begin_switch(self, model_id: str) -> None:
+        with self._progress_lock:
+            self._conn_started_monotonic = time.monotonic()
+            self._vm_signal_monotonic = None
+        self._update_progress(state="switching_model", stage="pulling_model", percent=10.0,
+                              detail=f"Iniciando a troca para {model_id}…", eta_seconds=None,
+                              bytes_done=0, bytes_total=0, extra={"model_id": model_id, "machine": None})
 
     def confirm_drive(self, attempt: str) -> bool:
         with self._progress_lock:
@@ -327,13 +345,14 @@ class HubSupervisor:
             chosen_model = model_id or "qwen3.5:9b"
             self._cancel_requested.clear()
             self._conn_started_monotonic = time.monotonic()
+            self._vm_signal_monotonic = None
             self._conn_progress = {
                 **self._build_idle_progress(),
                 "state": "connecting",
                 "stage": "preflight",
                 "percent": 3.0,
                 "detail": "Consultando saldo oficial de CCUs e validando orçamento...",
-                "eta_seconds": 95,
+                "eta_seconds": None,
                 "requested_gpu": chosen_gpu,
                 "model_id": chosen_model,
                 "steps": self._make_steps_template(chosen_gpu, chosen_model),
@@ -886,23 +905,20 @@ class HubSupervisor:
             stage="allocating_vm",
             percent=14.0,
             detail=f"Solicitando máquina remota {chosen_gpu}" + (" (High-RAM)" if high_mem else "") + " ao Google Colab...",
-            eta_seconds=75,
+            eta_seconds=None,
             active_step_id="allocating_vm",
             extra={"session_name": session_name},
         )
 
-        # Heartbeat visual durante `colab new` para manter porcentagem e ETA vivos
+        # O Colab não informa o andamento da alocação: mostre só o tempo real de espera.
         stop_alloc_hb = threading.Event()
 
         def _alloc_hb() -> None:
             t_a0 = time.monotonic()
             while not stop_alloc_hb.wait(1.2):
                 el = time.monotonic() - t_a0
-                pct = min(25.0, 14.0 + (el / 30.0) * 11.0)
                 self._update_progress(
-                    percent=pct,
-                    detail=f"Aguardando alocação da GPU {chosen_gpu} no servidor do Google Colab ({int(el)}s)...",
-                    eta_seconds=max(40, int(85 - el)),
+                    detail=f"Aguardando o Google Colab entregar a GPU {chosen_gpu} há {int(el)} s. O Colab não informa previsão.",
                 )
 
         alloc_thr = threading.Thread(target=_alloc_hb, daemon=True)
@@ -971,7 +987,7 @@ class HubSupervisor:
                 stage="probing_hardware",
                 percent=27.0,
                 detail=f"Máquina '{session_name}' alocada! Inspecionando placa de vídeo, VRAM e disco...",
-                eta_seconds=55,
+                eta_seconds=None,
                 active_step_id="probing_hardware",
             )
             probe_script = self.settings.root_dir / "colab" / "probe.py"
@@ -1064,6 +1080,7 @@ class HubSupervisor:
                     )
 
                     def _on_vm_progress(pdoc: dict[str, Any]) -> None:
+                        self.note_vm_signal()
                         st_id = str(pdoc.get("stage") or "pulling_model")
                         self._update_progress(
                             stage=st_id,
@@ -1122,7 +1139,7 @@ class HubSupervisor:
                     stage="warming_vram",
                     percent=98.0,
                     detail="Estabelecendo túnel SSH loopback autenticado entre seu PC e a GPU Colab...",
-                    eta_seconds=4,
+                    eta_seconds=None,
                     active_step_id="warming_vram",
                 )
                 pref_tr = self.settings.colab.preferred_transport

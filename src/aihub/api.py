@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from aihub.agents.registry import AgentRegistry, validate_workspace_path
 from aihub import ai_memory, engines, hf_access, preferences
 from aihub.mobile import MobileGateway
+from aihub.progress import public as public_progress
 from aihub.integrations import IntegrationsManager
 from aihub.providers.ollama import GatewayPolicyError, enforce_ollama_request_limits
 from aihub.providers.openai_compatible import (
@@ -115,6 +116,15 @@ class CreateThreadRequest(BaseModel):
     title: str = "Nova Conversa"
 
 
+class RenameThreadRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=100)
+
+
+class ModelSettingsRequest(BaseModel):
+    model_id: str = Field(..., max_length=128)
+    values: dict[str, int | float] = Field(default_factory=dict, max_length=20)
+
+
 class MediaRequest(BaseModel):
     reference: str | None = Field(default=None, max_length=2_800_000)
     reference_mode: Literal["preserve", "reinterpret"] = "preserve"
@@ -172,6 +182,7 @@ class HFTokenRequest(BaseModel):
 
 
 class StudioChatRequest(BaseModel):
+    image: str | None = Field(default=None, max_length=2_800_000)
     media: MediaRequest | None = None
     generation: Generation = Field(default_factory=Generation)
     thread_id: str
@@ -236,9 +247,10 @@ def create_dashboard_app(
         from aihub.device_sync import public_job
 
         budget = sup.get_budget_status()
+        mirror = preferences.load(cfg)["sync"]["mirror_chats"]
         active = [s for s in sup.storage.get_active_managed_sessions() if s.get("status") == "active"]
         with studio._lock:
-            turns = {k: dict(v) for k, v in studio._turns.items() if not k.startswith("tmp_")}
+            turns = {k: public_progress(v) for k, v in studio._turns.items() if not k.startswith("tmp_")}
         jobs = [public_job(k, v) for k, v in turns.items() if v.get("active") or v.get("resumable")]
         return {
             "name": "PC",
@@ -246,17 +258,31 @@ def create_dashboard_app(
                       "balance_ccu": budget.get("observed_balance_ccu"),
                       "session": ({"name": active[0]["session_name"], "gpu": active[0].get("detected_gpu") or active[0].get("requested_gpu"),
                                    "model": active[0].get("model_id")} if active else None)},
+            "connection": mobile.connection(),
             "jobs": jobs[-20:],
-            # Só modelos de texto; os uncensored aparecem apenas se a trava estiver aberta neste PC.
-            "models": [{"id": m.id, "name": (m.display_name or m.id) + (" · uncensored" if m.adult else "")}
-                       for m in sup.settings.models if not m.adult or sup.adult_visible()][:40],
-            "threads": [{"id": t["id"], "title": "Chat " + t["id"][-6:], "updated_at_utc": t["updated_at_utc"]}
-                        for t in studio.list_threads()[:30]],
+            # Os uncensored aparecem apenas se a trava estiver aberta neste PC.
+            "models": [{k: m[k] for k in ("id", "name", "category", "min_free_vram_gib")}
+                       for m in mobile.catalog()][:60],
+            "mirror_chats": mirror,
+            "threads": [{"id": t["id"], "title": t["title"] if mirror else "Chat " + t["id"][-6:],
+                         "updated_at_utc": t["updated_at_utc"]} for t in studio.list_threads()[:30]],
         }
+
+    def _sync_chats() -> list[dict[str, Any]] | None:
+        """Texto dos chats recentes, só com a opção ligada. Privados, arquivos, ações e mídias ficam no PC."""
+        if not preferences.load(cfg)["sync"]["mirror_chats"]:
+            return None
+        chats = []
+        for t in studio.list_threads()[:12]:
+            messages = studio.get_thread_detail(t["id"])["messages"][-12:]
+            chats.append({"id": t["id"], "title": t["title"], "updated_at_utc": t["updated_at_utc"],
+                          "messages": [{"role": m["role"], "content": sanitize_text(m["content"])[:3000],
+                                        "media": (m.get("metrics") or {}).get("media")} for m in messages]})
+        return chats
 
     def _sync_execute(cmd: dict[str, Any]) -> dict[str, Any]:
         a, args = cmd["action"], cmd["args"]
-        if a in ("resume_job", "stop_job", "send_message") and not args.get("thread_id", "").startswith("thr_"):
+        if a in ("resume_job", "stop_job", "send_message", "rename_chat", "delete_chat") and not args.get("thread_id", "").startswith("thr_"):
             return {"ok": False}
         if a == "resume_job":
             asyncio.run(studio.resume_chat(args["thread_id"], args.get("request_id", ""), from_drive=True))
@@ -268,13 +294,28 @@ def create_dashboard_app(
         if a == "refresh_usage":
             return {"ok": bool(sup.refresh_usage().get("ok"))}
         if a == "send_message":
-            tid = args.get("thread_id", "")
-            ws = studio.get_thread_detail(tid)["thread"].get("workspace_path", "")
-            asyncio.run(studio.start_chat_turn_async(thread_id=tid, user_message=args.get("message", ""),
-                                                     workspace_path=ws, generation={}, from_drive=True))
+            asyncio.run(studio.send_message(args["thread_id"], args.get("message", ""), from_drive=True))
             return {"ok": True}
         if a == "switch_model":
-            return studio.switch_remote_model(args.get("model_id", ""))
+            # Em segundo plano: o download não pode parar a sincronização, que mostra o andamento.
+            return mobile.switch_model(args.get("model_id", ""))
+        if a == "new_chat":
+            # O chat novo usa a mesma pasta de projeto do chat escolhido no celular, sem enviar caminhos ao Drive.
+            base = args.get("thread_id", "")
+            folder = studio.get_thread_detail(base)["thread"].get("workspace_path") if base.startswith("thr_") else ""
+            return {"ok": True, "data": {"thread_id": studio.create_thread(folder or "", args.get("message") or "Criado no celular")["id"]}}
+        if a == "rename_chat":
+            studio.rename_thread(args["thread_id"], args.get("message", ""))
+            return {"ok": True}
+        if a == "delete_chat":
+            studio.delete_thread(args["thread_id"])
+            return {"ok": True}
+        if a == "cancel_connect":
+            return sup.cancel_connection_and_stop()
+        if a == "plan_session":
+            return {"ok": True, "data": mobile.plan(args.get("gpu", ""), args.get("model_id", ""))}
+        if a == "start_session":
+            return mobile.start_planned(args.get("plan_id", ""), confirmed=True, origin="pela conta Google")
         return {"ok": False, "error": "Pedido desconhecido."}
 
     sync: dict[str, Any] = {"loop": None}
@@ -283,7 +324,7 @@ def create_dashboard_app(
         from aihub.device_sync import DeviceSync, DriveAppData
         if sync["loop"] or not sup.google.snapshot()["signed_in"]:
             return bool(sync["loop"])
-        loop = DeviceSync(DriveAppData(sup.google.access_token), snapshot=_sync_snapshot, execute=_sync_execute,
+        loop = DeviceSync(DriveAppData(sup.google.access_token), snapshot=_sync_snapshot, execute=_sync_execute, chats=_sync_chats,
                           log=lambda m: sup.storage.log_event("INFO", "sync", m))
         loop.start()
         sync["loop"] = loop
@@ -338,6 +379,7 @@ def create_dashboard_app(
     )
     app.state.supervisor = sup
     app.state.mobile = mobile
+    mobile.panel = app
     app.state.csrf_token = csrf_token
     app.state.session_secret = session_cookie_secret
 
@@ -464,6 +506,7 @@ def create_dashboard_app(
                 "profiles": profiles_info,
                 "models": models_info,
                 "media": media_visible,
+                "model_settings": preferences.load(cfg)["models"],
                 "adult_enabled": adult_ok,
                 "adult": preferences.public_view(cfg)["adult_content"],
                 "google_account": sup.google.snapshot(),
@@ -628,13 +671,13 @@ def create_dashboard_app(
     @app.get("/api/sync/status")
     async def api_sync_status() -> dict[str, Any]:
         loop = sync["loop"]
-        return {"enabled": preferences.load(cfg)["sync"]["enabled"], "running": bool(loop and not loop.paused),
+        return {**preferences.load(cfg)["sync"], "running": bool(loop and not loop.paused),
                 "google": sup.google.snapshot(),
                 "phone": loop.peer_status() if loop else {"online": False, "state": {}, "last_error": ""}}
 
     @app.post("/api/sync/enable")
     async def api_sync_enable(req: MemoryEnableRequest) -> JSONResponse:
-        preferences.update(cfg, "sync", {"enabled": bool(req.enabled)})
+        preferences.update(cfg, "sync", {**preferences.load(cfg)["sync"], "enabled": bool(req.enabled)})
         if req.enabled:
             started = await asyncio.to_thread(_sync_start)
             if not started:
@@ -643,6 +686,12 @@ def create_dashboard_app(
         else:
             await asyncio.to_thread(_sync_stop)
         return JSONResponse(content={"ok": True, "running": bool(sync["loop"])})
+
+    @app.post("/api/sync/mirror")
+    async def api_sync_mirror(req: MemoryEnableRequest) -> dict[str, Any]:
+        """Títulos e textos dos chats salvos na pasta oculta do Drive. Desligar apaga o que foi enviado."""
+        preferences.update(cfg, "sync", {**preferences.load(cfg)["sync"], "mirror_chats": bool(req.enabled)})
+        return {"ok": True, "mirror_chats": bool(req.enabled)}
 
     @app.post("/api/google/logout")
     async def api_google_logout() -> dict[str, Any]:
@@ -750,6 +799,15 @@ def create_dashboard_app(
     @app.get("/api/preferences")
     async def api_preferences() -> dict[str, Any]:
         return preferences.public_view(cfg)
+
+    @app.post("/api/preferences/models")
+    async def api_preferences_models(req: ModelSettingsRequest) -> dict[str, Any]:
+        if not cfg.get_model(req.model_id) and req.model_id not in sup.media:
+            raise HTTPException(404, "Modelo fora do catálogo.")
+        try:
+            return {"model_settings": preferences.set_model(cfg, req.model_id, req.values)}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/preferences/adult")
     async def api_preferences_adult(req: AdultPreferenceRequest) -> JSONResponse:
@@ -1096,7 +1154,9 @@ def create_dashboard_app(
 
     def view(request: Request, tid: str = "", required=False):
         key = request.headers.get("x-studio-view", "")
-        owner = hashlib.sha256(key.encode()).hexdigest()[:24] if len(key) >= 32 else ""
+        # A ponte do celular identifica o aparelho dentro do processo. Nenhum cliente HTTP alcança este campo.
+        owner = request.scope.get("slt_mobile_owner") or (
+            hashlib.sha256(key.encode()).hexdigest()[:24] if len(key) >= 32 else "")
         if required and not owner:
             raise HTTPException(400, "Janela privada inválida.")
         if tid.startswith("tmp_") and (not owner or not tid.startswith(f"tmp_{owner}_")):
@@ -1136,6 +1196,14 @@ def create_dashboard_app(
             return studio.change_workspace(thread_id, req.workspace, req.allow_protected)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/studio/threads/{thread_id}/rename")
+    async def rename_chat(thread_id: str, req: RenameThreadRequest, request: Request):
+        view(request, thread_id)
+        try:
+            return studio.rename_thread(thread_id, req.title)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/studio/threads/{thread_id}/save")
     async def save_chat(thread_id: str, request: Request):
@@ -1194,6 +1262,7 @@ def create_dashboard_app(
                 thread_id=req.thread_id,
                 user_message=req.message,
                 generation=req.generation.model_dump(exclude_none=True),
+                image=req.image,
                 media_request=req.media.model_dump() if req.media else None,
                 workspace_path=req.workspace,
                 allow_protected=req.allow_protected,
@@ -1212,6 +1281,7 @@ def create_dashboard_app(
                 thread_id=req.thread_id,
                 user_message=req.message,
                 generation=req.generation.model_dump(exclude_none=True),
+                image=req.image,
                 media_request=req.media.model_dump() if req.media else None,
                 workspace_path=req.workspace,
                 allow_protected=req.allow_protected,
@@ -1236,14 +1306,7 @@ def create_dashboard_app(
 
         if sup.get_connection_progress()["state"] in ("connecting", "switching_model"):
             raise HTTPException(409, "Já existe uma operação de conexão em andamento.")
-        sup._update_progress(
-            state="switching_model",
-            stage="pulling_model",
-            percent=10.0,
-            detail=f"Iniciando troca para o modelo {req.model_id}...",
-            eta_seconds=60,
-            extra={"model_id": req.model_id},
-        )
+        sup.begin_switch(req.model_id)
 
         def _swap_worker() -> None:
             try:

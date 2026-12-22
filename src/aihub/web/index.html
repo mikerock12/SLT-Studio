@@ -52,7 +52,8 @@
 
       <div class="ctrl-group model-ctrl">
         <label for="sel-model">Modelo <span id="compat-badge" class="compat-ok">Compatível</span></label>
-        <select id="sel-model" title="Selecione o modelo de IA"></select>
+        <select id="sel-model" title="Selecione o modelo de IA" hidden></select>
+        <button type="button" id="model-button" class="model-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-list">Modelo</button>
       </div>
 
       <button class="btn" id="open-models" title="Catálogo e ajustes por modelo">Ajustes</button>
@@ -182,6 +183,8 @@
               <label class="small-note"><input type="checkbox" id="sync-enabled"> Sincronizar</label>
             </div>
             <div id="google-code" class="mobile-pair hidden" aria-live="polite"></div>
+            <label class="small-note"><input type="checkbox" id="sync-mirror"> Mostrar os chats no celular fora de casa</label>
+            <div class="small-note">Envia títulos e textos dos chats salvos à pasta oculta do Studio no seu Drive. Privados, imagens e vídeos ficam no PC. Desligar apaga o que foi enviado.</div>
             <div id="sync-phone" class="small-note"></div>
           </div>
           <div class="int-card" id="memory-card">
@@ -315,9 +318,10 @@
 
         <div class="progress-metrics-row">
           <span id="prog-elapsed">⏱️ Decorrido: 00:00</span>
-          <span id="prog-eta">⏳ Tempo estimado restante: calculando...</span>
+          <span id="prog-eta">⏳ Sem previsão ainda</span>
           <span id="prog-bytes">📦 Download: aguardando</span>
           <span id="prog-speed">🚀 Velocidade: —</span>
+          <span id="prog-signal"></span>
         </div>
 
         <div id="prog-steps" class="progress-steps-grid"></div>
@@ -493,6 +497,7 @@
   <dialog id="thread-menu" class="studio-dialog">
     <form method="dialog"><button class="btn btn-xs">Fechar</button></form>
     <h3 id="menu-title"></h3>
+    <button class="btn" id="menu-rename">Renomear…</button>
     <button class="btn" id="menu-project">Pasta do projeto ou GitHub…</button>
     <button class="btn" id="menu-child">Criar subchat com este contexto</button>
     <button class="btn btn-primary" id="menu-save">Salvar no histórico local</button>
@@ -592,6 +597,11 @@
     <div class="row-end mt-12"><button class="btn btn-primary" id="profile-save">Salvar cadastro</button></div>
     <div id="profile-error" role="status" class="small-note"></div>
   </dialog>
+  <div id="model-popup" class="model-popup" hidden>
+    <div id="model-list" class="model-list" role="listbox" aria-label="Modelos" tabindex="-1"></div>
+    <aside id="model-info" class="model-info" aria-live="polite"></aside>
+  </div>
+  <script src="/static/shared.js"></script>
   <script src="/static/catalog.js"></script>
   <script src="/static/app.js"></script>
 </body>

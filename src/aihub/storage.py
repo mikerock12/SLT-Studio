@@ -218,6 +218,16 @@ SCHEMA_MIGRATIONS: list[tuple[int, str]] = [
         );
         CREATE INDEX IF NOT EXISTS studio_queue_thread ON studio_queue(thread_id, message_id);
     """),
+    # Duração real de cada etapa por modelo e GPU, para estimar as próximas. Sem prompt nem conversa.
+    (7, """
+        CREATE TABLE IF NOT EXISTS generation_timings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model_id TEXT NOT NULL, gpu TEXT NOT NULL, reference INTEGER NOT NULL,
+            steps INTEGER NOT NULL, pixels INTEGER NOT NULL,
+            phases_json TEXT NOT NULL, created_at_utc TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS generation_timings_model ON generation_timings(model_id, gpu, id);
+    """),
 ]
 
 

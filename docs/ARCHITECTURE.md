@@ -30,6 +30,12 @@ PC Local (Windows — D:\SLT-Studio)
               └── Parada confirmada via `colab stop -s <sessao>` + `colab sessions`
 ```
 
+### Andamento de um pedido
+
+O worker na VM emite `STUDIO_PROGRESS` a cada etapa que começa: abertura do processo, bibliotecas, leitura dos pesos por componente, distribuição na GPU, leitura do texto, passos, conversão e gravação. O processo pai envia um sinal com uso de GPU e RAM a cada 3 s enquanto houver um pedido, inclusive com o worker ocupado. Não há sondagem fora de um pedido.
+
+`aihub.progress.StageTracker` transforma as linhas em etapas, porcentagem e previsão. A porcentagem existe só com bytes ou passos medidos. A previsão usa o ritmo dos últimos passos e a mediana de até cinco execuções iguais na tabela `generation_timings`, que guarda modelo, GPU, passos, pixels e durações, sem prompts. `web/shared.js` contém as regras de tela do painel e do app Android.
+
 ## 2. Diretriz de Armazenamento no Disco `D:`
 
 Toda a infraestrutura local instalada pelo projeto reside em `D:\SLT-Studio`:
