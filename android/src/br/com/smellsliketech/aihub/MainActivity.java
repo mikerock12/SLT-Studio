@@ -105,7 +105,11 @@ public class MainActivity extends Activity {
                 if (pendingChooser != null) pendingChooser.onReceiveValue(null);
                 pendingChooser = callback;
                 Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
-                startActivityForResult(Intent.createChooser(pick, "Imagem de referência"), PICK_IMAGE);
+                for (String type : params.getAcceptTypes()) {
+                    // Arquivos de código não têm tipo MIME confiável: a tela confere extensão e tamanho.
+                    if (type != null && type.startsWith(".")) pick.setType("*/*");
+                }
+                startActivityForResult(Intent.createChooser(pick, "Anexar arquivo"), PICK_IMAGE);
                 return true;
             }
         });
@@ -286,6 +290,19 @@ public class MainActivity extends Activity {
                     state.put("name", "Android");
                     org.json.JSONObject pc = sync.tick(state);
                     reply(id, 200, pc == null ? "{}" : pc.toString());
+                } catch (Exception e) {
+                    reply(id, 0, "{\"error\":" + Json.quote(String.valueOf(e.getMessage())) + "}");
+                }
+            });
+        }
+
+        /** Títulos e textos dos chats, quando a pessoa ligou esta opção no PC. */
+        @JavascriptInterface
+        public void syncChats(String id) {
+            pool.execute(() -> {
+                try {
+                    String chats = sync.chats();
+                    reply(id, 200, chats == null ? "{}" : chats);
                 } catch (Exception e) {
                     reply(id, 0, "{\"error\":" + Json.quote(String.valueOf(e.getMessage())) + "}");
                 }

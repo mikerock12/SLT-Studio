@@ -30,6 +30,21 @@
     });
   }
 
+  // Mesmas rotas do painel do PC, limitadas pela lista de liberação da ponte.
+  const pc = (method, path, body) => call(method, "/m/pc/" + path, body);
+  const make = (tag, props = {}, ...kids) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  };
+  const S = SltShared;
+  function sheet(title, ...nodes) {
+    $("sheet-title").textContent = title;
+    $("sheet-body").replaceChildren(...nodes);
+    if (!$("sheet").open) $("sheet").showModal();
+  }
+  $("sheet-close").onclick = () => $("sheet").close();
+
   let toastTimer;
   function toast(msg, bad = false) {
     const t = $("toast");
@@ -69,11 +84,13 @@
       $("paired-to").textContent = info.host + ":" + info.port;
       $("new-host").value = info.host;
       $("about-version").textContent = JSON.parse(Hub.aboutInfo()).version;
+      loadPcSettings();
     }
     window.scrollTo(0, 0);
   }
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.screen));
   window.hubBack = () => {
+    if ($("sheet").open) { $("sheet").close(); return true; }
     if (screen === "chat") { show("chats"); return true; }
     if (screen === "sync" && !JSON.parse(Hub.info()).paired) { show("pair"); return true; }
     if (screen && screen !== "home" && screen !== "pair") { show("home"); return true; }
@@ -107,12 +124,13 @@
   };
 
   // ---------- início ----------
-  let models = [], status = null, planId = null;
+  let models = [], settings = {}, status = null, planId = null;
   const media = () => models.find(m => m.id === $("sel-model").value);
 
   async function loadModels() {
     const res = await call("GET", "/m/models");
     models = res.models;
+    settings = res.settings || {};
     const sel = $("sel-model");
     sel.replaceChildren();
     for (const cat of ["Imagem", "Vídeo", "Chat"]) {
@@ -121,7 +139,7 @@
       for (const m of models.filter(x => x.category === cat)) {
         const o = document.createElement("option");
         o.value = m.id;
-        o.textContent = m.name + " · " + m.min_free_vram_gib + " GiB" + (m.reference ? " · Ref." : "") + (m.gated ? " · HF" : "");
+        o.textContent = m.name;
         group.append(o);
       }
       sel.append(group);
@@ -130,21 +148,94 @@
     syncModel();
   }
 
+  // Na primeira abertura mostra o modelo que já está ativo na GPU.
+  let shownActive = false;
   function syncModel() {
+    if (!shownActive && status?.session && models.length) {
+      shownActive = true;
+      if (models.some(x => x.id === status.session.model_id)) $("sel-model").value = status.session.model_id;
+    }
     const m = media();
     planId = null;
     $("plan").hidden = $("btn-start").hidden = true;
-    const notes = [];
-    if (m?.gated) notes.push("Requer acesso no Hugging Face (configure no Studio do PC).");
-    if (m?.reference) notes.push(m.first_frame ? "Aceita imagem de referência como primeiro quadro." : "Aceita imagem de referência.");
-    if (m?.license) notes.push("Licença: " + m.license);
-    $("model-note").textContent = notes.join(" ");
+    drawModel(m);
     const active = status?.session;
     $("btn-switch").hidden = !active || active.model_id === m?.id;
     $("btn-plan").hidden = $("gpu-label").hidden = !!active;
   }
+  const VRAM = {T4: 15, L4: 22.5, G4: 24, A100: 40, H100: 80};
+  function modelLabel(button, m, prefix = "") {
+    button.replaceChildren(make("span", {className: "model-name", textContent: prefix + (m ? m.name : "Escolha um modelo")}),
+      make("span", {className: "model-icons", textContent: m ? S.icons(m) : ""}));
+  }
+  function modelDetails(m) {
+    const rows = S.reads(m).list.map(r => make("div", {className: "read-row" + (r.on ? "" : " off"), textContent: r.icon + " " + r.name + ": " + r.text}));
+    const list = make("dl");
+    for (const [k, v] of S.details(m)) list.append(make("dt", {textContent: k}), make("dd", {textContent: v}));
+    return [...rows, list, ...(m.gated ? [make("small", {className: "muted", textContent: "O acesso no Hugging Face é configurado no Studio do PC."})] : []),
+      ...(m.note ? [make("small", {className: "muted", textContent: m.note})] : [])];
+  }
+  let drawnModel = "";
+  function drawModel(m, force = false) {
+    if (!m || (drawnModel === m.id && !force)) return;
+    drawnModel = m.id;
+    modelLabel($("model-button"), m);
+    $("model-info").replaceChildren(...modelDetails(m));
+    drawSettings(m);
+  }
+  function pickModel(onPick) {
+    const vram = status?.session?.vram_total_mib ? status.session.vram_total_mib / 1024 : VRAM[$("sel-gpu").value] || 15;
+    const nodes = [];
+    for (const cat of ["Chat", "Imagem", "Vídeo"]) {
+      nodes.push(make("h3", {textContent: cat === "Chat" ? "Código e chat" : cat}));
+      for (const m of models.filter(x => x.category === cat)) {
+        const fits = m.min_free_vram_gib <= vram;
+        const row = make("button", {type: "button", className: "model-row"},
+          make("span", {className: "model-name", textContent: m.name}),
+          make("span", {className: "model-icons", textContent: S.icons(m)}),
+          make("small", {className: fits ? "muted" : "warn", textContent: (fits ? "" : "⚠ ") + m.min_free_vram_gib + " GiB"}));
+        row.onclick = () => { $("sheet").close(); onPick(m); };
+        nodes.push(row);
+      }
+    }
+    sheet("Modelos", make("p", {className: "muted small", textContent: "👁 lê imagens · 📄 lê documentos de texto. Nenhum modelo do catálogo lê vídeos."}), ...nodes);
+  }
+  $("model-button").onclick = () => pickModel(m => { $("sel-model").value = m.id; syncModel(); });
+  $("chat-model").onclick = () => pickModel(m => {
+    $("sel-model").value = m.id;
+    syncModel();
+    show("home");
+    if (status?.session && status.session.model_id !== m.id) toast("Toque em Ativar na GPU atual para trocar.");
+  });
+
+  // Os ajustes ficam no PC e valem nos dois aparelhos.
+  const FIELDS = {temperature: "Temperatura", top_p: "Top P", max_tokens: "Saída máxima (tokens)", context: "Contexto (tokens)",
+    steps: "Passos", cfg: "Escala CFG", width: "Largura", height: "Altura", seed: "Semente", frames: "Quadros", fps: "Quadros/s"};
+  function drawSettings(m, values = settings[m.id] || {}) {
+    $("settings-form").replaceChildren(...Object.entries(m.defaults || {}).filter(([k]) => FIELDS[k]).map(([k, v]) =>
+      make("label", {textContent: FIELDS[k]}, make("input", {name: k, type: "number", step: "any", inputMode: "decimal", value: values[k] ?? v}))));
+    $("drive-label").hidden = m.category === "Chat";
+    $("set-drive").checked = !!values.drive_cache;
+  }
+  async function saveModelSettings(values) {
+    const m = media();
+    try {
+      settings = (await pc("POST", "preferences/models", {model_id: m.id, values})).model_settings;
+      drawSettings(m);
+      toast(Object.keys(values).length ? "Ajustes salvos no PC." : "Ajustes de volta ao padrão.");
+    } catch (err) { fail(err); }
+  }
+  $("btn-settings-save").onclick = () => {
+    const values = Object.fromEntries([...$("settings-form").querySelectorAll("input")].map(i => [i.name, Number(i.value)]));
+    if ([...$("settings-form").querySelectorAll("input")].some(i => i.value === "" || !Number.isFinite(Number(i.value)))) return toast("Preencha todos os ajustes com números.", true);
+    if ($("set-drive").checked && media().category !== "Chat") values.drive_cache = 1;
+    saveModelSettings(values);
+  };
+  $("btn-settings-reset").onclick = () => saveModelSettings({});
+  $("settings-form").onsubmit = e => { e.preventDefault(); $("btn-settings-save").click(); };
+
   $("sel-model").onchange = syncModel;
-  $("sel-gpu").onchange = () => { planId = null; $("btn-start").hidden = $("plan").hidden = true; };
+  $("sel-gpu").onchange = $("sel-ram").onchange = () => { planId = null; $("btn-start").hidden = $("plan").hidden = true; };
 
   function paintStatus(st) {
     status = st;
@@ -158,18 +249,25 @@
     $("session-text").textContent = s ? `${s.gpu || "GPU"} · ${s.model_id}` : busy ? "Conectando…" : "Nenhuma GPU conectada.";
     $("session-actions").hidden = !s || busy;
     $("progress").hidden = !busy;
+    const cv = S.connection(p);
     if (busy) {
       $("p-detail").textContent = p.detail || "";
-      $("p-fill").style.width = Math.max(2, Number(p.percent || 0)) + "%";
-      $("p-pct").textContent = nf(p.percent || 0, 1) + "%";
-      $("p-eta").textContent = p.eta_seconds != null ? "Faltam ~" + clock(p.eta_seconds) : "Calculando tempo…";
+      $("p-fill").style.width = cv.percent === null ? "100%" : cv.percent + "%";
+      $("p-fill").className = cv.percent === null ? "waiting" : "";
+      $("p-pct").textContent = cv.percent === null ? "Etapa " + cv.headline : cv.headline + " do download";
+      $("p-eta").textContent = cv.eta;
+      $("p-signal").textContent = ["Tempo: " + S.clock(p.elapsed_seconds), cv.signal, cv.machine].filter(Boolean).join(" · ");
+      $("p-steps").replaceChildren(...(p.steps || []).map(x => make("li", {className: x.status === "done" ? "done" : x.status === "active" ? "now" : ""},
+        make("span", {textContent: (x.status === "done" ? "✓ " : x.status === "active" ? "● " : x.status === "error" ? "✕ " : "○ ") + x.label}))));
       const has = p.bytes_total > 0;
       $("p-bytes").textContent = has ? `${gb(p.bytes_done)} / ${gb(p.bytes_total)} GB` : (p.stage || "");
       $("p-speed").textContent = has ? nf(p.speed_mbps || 0, 1) + " MB/s" : "";
-      $("p-drive").hidden = !p.drive_pending;
+      $("p-drive").hidden = !p.drive_pending && !p.drive_failed;
+      $("btn-drive-ok").hidden = !p.drive_pending;
+      $("btn-drive-again").hidden = $("btn-drive-skip").hidden = !p.drive_failed;
     }
     const conn = $("conn");
-    conn.textContent = busy ? "Conectando " + nf(p.percent || 0, 0) + "%" : s ? s.gpu + " ativa" : "Sem GPU";
+    conn.textContent = busy ? (p.state === "switching_model" ? "Trocando " : "Conectando ") + cv.headline : s ? s.gpu + " ativa" : "Sem GPU";
     conn.className = "pill " + (busy ? "busy" : s ? "ok" : "");
     if (p.state === "failed" && p.detail && lastFailure !== p.detail) { lastFailure = p.detail; toast(p.detail, true); }
     syncModel();
@@ -186,6 +284,24 @@
     }
   }
 
+  const drive = (path, query) => async () => {
+    try { await pc("POST", "session/drive-" + path + "?" + new URLSearchParams(query())); refresh(); } catch (err) { fail(err); }
+  };
+  $("btn-drive-ok").onclick = drive("confirm", () => ({attempt: status.progress.drive_pending}));
+  $("btn-drive-again").onclick = drive("decision", () => ({attempt: status.progress.drive_failed?.attempt || "", choice: "retry"}));
+  $("btn-drive-skip").onclick = drive("decision", () => ({attempt: status.progress.drive_failed?.attempt || "", choice: "skip"}));
+  $("btn-probe").onclick = async () => {
+    const box = $("vm-box");
+    box.hidden = false;
+    box.textContent = "Consultando a máquina… Durante uma geração a resposta só vem no fim.";
+    try {
+      const t = await pc("POST", "studio/remote/telemetry", {}), g = t.gpu || {};
+      box.textContent = t.connected ? [S.machine({gpu: g.gpu_util_pct, vram_used: g.vram_used_mib, vram_total: g.vram_total_mib,
+        ram_used: t.ram_used_mib, ram_total: t.ram_total_mib}), g.temp_c != null ? g.temp_c + " °C" : "",
+        t.disk_total_gib ? "Disco " + t.disk_used_gib + " de " + t.disk_total_gib + " GiB" : ""].filter(Boolean).join(" · ") || "A máquina não informou o uso agora." : "Nenhuma máquina conectada.";
+    } catch (err) { box.textContent = err.message; }
+  };
+
   $("btn-refresh").onclick = async () => {
     try {
       const r = await call("POST", "/m/usage/refresh", {});
@@ -194,31 +310,28 @@
     } catch (err) { fail(err); }
   };
 
+  function paintPlan(box, plan) {
+    const lines = [
+      ["Saldo", plan.observed_balance_ccu != null ? nf(plan.observed_balance_ccu) + " CCU" : "desconhecido"],
+      ["Taxa usada", nf(plan.rate_used_ccu_per_hour) + " CCU/h (" + plan.rate_source + ")"],
+      ["Custo estimado (60 min)", nf(plan.projected_ccu) + " CCU"],
+      ["Teto da sessão", nf(plan.session_cap_ccu) + " CCU · até " + plan.max_allowed_minutes + " min"],
+      ["Reserva protegida", nf(plan.reserve_ccu) + " CCU"],
+    ];
+    box.replaceChildren(...lines.map(([k, v]) => make("div", {className: "row"},
+      make("span", {className: "label", textContent: k}), make("b", {textContent: v}))));
+    for (const note of [...(plan.reasons || []), ...(plan.model_notes || []), ...(plan.warnings || [])]) {
+      box.append(make("div", {className: plan.viable ? "muted small" : "bad small", textContent: note}));
+    }
+    box.hidden = false;
+  }
   $("btn-plan").onclick = async () => {
     const m = media();
     if (!m) return;
     try {
-      const plan = await call("POST", "/m/session/plan", {gpu: $("sel-gpu").value, model_id: m.id, duration_minutes: 60});
+      const plan = await call("POST", "/m/session/plan", {gpu: $("sel-gpu").value, model_id: m.id, duration_minutes: 60, high_mem: !!$("sel-ram").value});
       planId = plan.plan_id;
-      const box = $("plan");
-      const lines = [
-        ["Saldo", plan.observed_balance_ccu != null ? nf(plan.observed_balance_ccu) + " CCU" : "desconhecido"],
-        ["Taxa usada", nf(plan.rate_used_ccu_per_hour) + " CCU/h (" + plan.rate_source + ")"],
-        ["Custo estimado (60 min)", nf(plan.projected_ccu) + " CCU"],
-        ["Teto da sessão", nf(plan.session_cap_ccu) + " CCU · até " + plan.max_allowed_minutes + " min"],
-        ["Reserva protegida", nf(plan.reserve_ccu) + " CCU"],
-      ];
-      box.replaceChildren(...lines.map(([k, v]) => {
-        const row = document.createElement("div");
-        row.className = "row";
-        row.append(Object.assign(document.createElement("span"), {className: "label", textContent: k}),
-                   Object.assign(document.createElement("b"), {textContent: v}));
-        return row;
-      }));
-      for (const note of [...(plan.reasons || []), ...(plan.model_notes || []), ...(plan.warnings || [])]) {
-        box.append(Object.assign(document.createElement("div"), {className: plan.viable ? "muted small" : "bad small", textContent: note}));
-      }
-      box.hidden = false;
+      paintPlan($("plan"), plan);
       $("btn-start").hidden = !plan.viable;
       $("btn-start").textContent = `Confirmar e conectar ${$("sel-gpu").value}`;
     } catch (err) { fail(err); }
@@ -263,6 +376,14 @@
       ? d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"})
       : d.toLocaleDateString("pt-BR", {day: "2-digit", month: "2-digit"});
   };
+  // Sem porcentagem medida a barra fica em movimento, nunca em 0%.
+  function bar(percent) {
+    const fill = make("div");
+    const known = percent !== null && percent !== undefined;
+    fill.className = known ? "" : "waiting";
+    fill.style.width = known ? percent + "%" : "100%";
+    return make("div", {className: "bar"}, fill);
+  }
   async function fetchThreads() {
     threads = (await call("GET", "/m/threads")).threads;
     return threads;
@@ -276,12 +397,16 @@
         b.className = "thread" + (t.private ? " private" : "");
         const title = document.createElement("div");
         title.className = "t";
-        title.textContent = (t.private ? "🔒 " : t.workspace ? "💻 " : "") + (t.title || "Conversa");
+        title.textContent = (t.private ? "🔒 " : t.parent_id ? "↳ " : t.workspace ? "💻 " : "") + (t.title || "Conversa");
         const sub = document.createElement("div");
         sub.className = "s";
         if (t.active) sub.append(Object.assign(document.createElement("span"), {className: "live", textContent: "● Em andamento · "}));
-        sub.append((t.private ? "Privado · " : "") + when(t.updated_at_utc));
+        sub.append((t.private ? "Privado · " : "") + (t.project ? t.project + " · " : "") + when(t.updated_at_utc));
         b.append(title, sub);
+        if (t.job) {
+          b.append(make("div", {className: "s", textContent: t.active ? S.jobLine(t.job) : "Interrompido · abra para continuar"}));
+          if (t.active) b.append(bar(t.job.percent));
+        }
         b.onclick = () => openThread(t.id, t.private, t.title);
         return b;
       }));
@@ -294,6 +419,8 @@
     threadPrivate = priv;
     seenStamp = "";
     $("messages").replaceChildren();
+    draftWorkspace = "";
+    draftProtected = false;
     $("chat-progress").hidden = true;
     $("btn-cancel-chat").hidden = true;
     $("btn-send").disabled = false;
@@ -301,13 +428,71 @@
     paintHead(title || (priv ? "Novo chat privado" : "Novo chat"));
     show("chat");
     if (id) loadMessages();
+    syncComposer();
   }
   function paintHead(title) {
     $("chat-title").textContent = (threadPrivate ? "🔒 " : "") + title;
     $("private-note").hidden = !threadPrivate;
     $("btn-save-private").hidden = $("btn-discard-private").hidden = !threadPrivate || !threadId;
+    $("btn-thread-menu").hidden = threadPrivate || !threadId || api < 3;
   }
-  $("btn-new-thread").onclick = () => openThread(null, false);
+  let draftWorkspace = "", draftProtected = false, protectedOk = new Set();
+  const isMedia = () => !!activeMedia();
+  async function chooseProject(onPick) {
+    try {
+      const {projects} = await pc("GET", "studio/projects");
+      const rows = (projects || []).map(p => {
+        const row = make("button", {type: "button", className: "model-row"}, make("span", {className: "model-name", textContent: (p.is_protected ? "🔒 " : "") + p.name}),
+          make("small", {className: "muted", textContent: p.group || ""}));
+        row.onclick = () => {
+          if (p.is_protected && !confirm("Este é um projeto real protegido. Abrir com aprovação obrigatória de qualquer alteração?")) return;
+          $("sheet").close();
+          onPick(p.path, !!p.is_protected);
+        };
+        return row;
+      });
+      sheet("Projeto no PC", ...(rows.length ? rows : [make("p", {className: "muted", textContent: "Nenhum projeto encontrado no PC."})]));
+    } catch (err) { fail(err); }
+  }
+  $("btn-new-thread").onclick = () => {
+    draftWorkspace = "";
+    draftProtected = false;
+    // Chat de código trabalha numa pasta do PC, como no painel. Mídia não precisa de projeto.
+    if (api < 3 || isMedia() || !status?.session) return openThread(null, false);
+    chooseProject((path, prot) => { openThread(null, false); draftWorkspace = path; draftProtected = prot; paintHead("Novo chat · " + path.split(/[\\/]/).pop()); });
+  };
+  $("btn-thread-menu").onclick = () => {
+    const tid = threadId, item = (text, cls, fn) => {
+      const b = make("button", {type: "button", className: "btn wide " + cls, textContent: text});
+      b.onclick = async () => { $("sheet").close(); try { await fn(); } catch (err) { fail(err); } };
+      return b;
+    };
+    sheet($("chat-title").textContent,
+      item("Renomear", "", async () => {
+        const title = prompt("Novo nome do chat:", $("chat-title").textContent);
+        if (!title?.trim()) return;
+        paintHead((await pc("POST", `studio/threads/${tid}/rename`, {title: title.trim().slice(0, 100)})).title);
+      }),
+      item("Trocar a pasta do projeto", "", () => chooseProject(async (path, prot) => {
+        try {
+          await pc("PATCH", "studio/threads/" + tid, {workspace: path, allow_protected: prot});
+          if (prot) protectedOk.add(tid);
+          toast("Projeto do chat alterado.");
+          loadMessages();
+        } catch (err) { fail(err); }
+      })),
+      item("Criar subchat com este contexto", "", async () => {
+        const t = await call("POST", "/m/threads", {parent_id: tid});
+        openThread(t.id, false, t.title);
+      }),
+      item("Excluir chat", "danger", async () => {
+        if (!confirm("Excluir este chat? Ele some também do PC.")) return;
+        await call("DELETE", "/m/threads/" + encodeURIComponent(tid));
+        threadId = null;
+        toast("Chat excluído.");
+        show("chats");
+      }));
+  };
   let api = 0;
   $("btn-new-private").onclick = () => api >= 2 ? openThread(null, true)
     : toast("Atualize o Studio do PC para a versão 1.3.1 para usar chat privado.", true);
@@ -343,6 +528,48 @@
     if (stamp !== seenStamp && !t.active) loadMessages();
   }
 
+  // Negrito e código, sempre como texto: nenhum HTML do modelo é interpretado.
+  function rich(text) {
+    return text.split(/(```[\s\S]*?```|\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(part => {
+      if (part.length > 6 && part.startsWith("```") && part.endsWith("```")) return make("pre", {textContent: part.slice(3, -3).replace(/^[\w+#.-]*\n/, "")});
+      if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return make("b", {textContent: part.slice(2, -2)});
+      if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return make("code", {textContent: part.slice(1, -1)});
+      return document.createTextNode(part);
+    });
+  }
+
+  // Raciocínio, ferramentas e propostas, como no PC. Aprovar aplica a alteração no PC.
+  function extras(div, m) {
+    if (m.attachment) div.append(make("div", {className: "muted small", textContent: "📎 Imagem anexada"}));
+    if (m.tools?.length) div.prepend(make("div", {className: "tools"}, ...m.tools.map(t => make("span", {textContent: t}))));
+    if (m.reasoning) div.append(make("details", {}, make("summary", {textContent: "Ver raciocínio do modelo"}), make("div", {className: "muted small", textContent: m.reasoning})));
+    for (const a of m.actions || []) {
+      let command = "";
+      try { command = JSON.parse(a.command_argv_json || "[]").join(" "); } catch { /* mostra só a explicação */ }
+      const edit = a.action_type === "file_edit";
+      const card = make("div", {className: "action"},
+        make("b", {textContent: edit ? "Alteração em " + a.target_path : "Comando: " + command}),
+        make("div", {className: "muted small", textContent: a.explanation || ""}));
+      if (edit && a.diff_preview) card.append(make("pre", {textContent: a.diff_preview}));
+      if (a.execution_output) card.append(make("pre", {textContent: a.execution_output}));
+      if (a.status === "pending" && !threadPrivate) {
+        const resolve = approve => async e => {
+          if (approve && !confirm(edit ? "Aplicar esta alteração no arquivo do PC?" : "Executar este comando no PC?")) return;
+          e.target.disabled = true;
+          try { await pc("POST", `studio/actions/${a.action_id}/resolve`, {approve}); loadMessages(); }
+          catch (err) { e.target.disabled = false; fail(err); }
+        };
+        const no = make("button", {className: "btn small", textContent: "Descartar"}), yes = make("button", {className: "btn small primary", textContent: edit ? "Aplicar" : "Aprovar e executar"});
+        no.onclick = resolve(false);
+        yes.onclick = resolve(true);
+        card.append(make("div", {className: "actions"}, no, yes));
+      } else card.append(make("div", {className: "muted small", textContent: {applied: "Aplicada", rejected: "Descartada", failed: "Falhou", pending: "Pendente"}[a.status] || a.status}));
+      div.append(card);
+    }
+    const x = m.metrics || {};
+    if (x.wall_seconds) div.append(make("div", {className: "muted small", textContent: [m.model_id, x.tokens_per_second ? nf(x.tokens_per_second, 1) + " tokens/s" : "", S.clock(x.wall_seconds)].filter(Boolean).join(" · ")}));
+  }
+
   const toEnd = () => requestAnimationFrame(() => window.scrollTo(0, document.documentElement.scrollHeight));
   async function loadMessages() {
     if (!threadId) return;
@@ -353,11 +580,13 @@
       seenStamp = (res.thread.updated_at_utc || "") + (res.thread.active ? "*" : "");
       paintHead(res.thread.title || "Conversa");
       if (res.thread.active && !chatTimer) watchChat();
+      if (!res.thread.active) paintRun(res.progress);
       const box = $("messages");
       box.replaceChildren(...res.messages.map(m => {
         const div = document.createElement("div");
         div.className = "msg " + (m.role === "user" ? "user" : "") + (m.error ? " err" : "");
-        div.textContent = m.content;
+        div.append(...rich(m.content || ""));
+        extras(div, m);
         if (m.media) {
           const path = `/m/threads/${threadId}/media/${m.id}`;
           if (m.media === "png") {
@@ -411,17 +640,39 @@
       return url;
     } finally { bitmap.close(); }
   }
-  function setReference(url) {
+  const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+  const TEXT_EXT = [".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css", ".rs", ".cs", ".yaml", ".yml"];
+  let textFile = null;
+  function setReference(url, text = null) {
     reference = url;
-    $("ref-box").hidden = !url;
+    textFile = text;
+    $("ref-box").hidden = !url && !text;
+    $("ref-preview").hidden = !url;
     $("ref-preview").src = url || "";
+    $("ref-name").textContent = text ? "📄 " + text.name : "";
     syncComposer();
   }
+  $("ref-pick").onclick = () => {
+    const can = S.reads(activeModel());
+    if (!status?.session) return toast("Conecte uma GPU na aba Início para anexar arquivos.");
+    if (!can.any) return toast(S.attachReason(activeModel()));
+    $("ref-file").accept = [can.image && IMAGE_TYPES.join(","), can.document && TEXT_EXT.join(",")].filter(Boolean).join(",");
+    $("ref-file").click();
+  };
   $("ref-file").onchange = async e => {
     const file = e.target.files[0];
     e.target.value = "";
     if (!file) return;
-    try { setReference(await encodeImage(file)); } catch (err) { toast(err.message, true); }
+    const can = S.reads(activeModel());
+    try {
+      if (can.image && file.type.startsWith("image/")) return setReference(await encodeImage(file));
+      if (!can.document) throw new Error("Este modelo só recebe imagens PNG, JPEG ou WebP.");
+      if (file.type.startsWith("image/")) throw new Error("Este modelo não lê imagens. Escolha um com o ícone 👁.");
+      if (file.size > 32768 || !TEXT_EXT.some(x => file.name.toLowerCase().endsWith(x))) throw new Error("Use um arquivo de texto de até 32 KiB. PDF e Word não são lidos.");
+      const text = await file.text();
+      if (!text.trim() || text.includes("\0")) throw new Error("Arquivo de texto vazio ou inválido.");
+      setReference(null, {name: file.name, text});
+    } catch (err) { toast(err.message, true); }
   };
   async function useAsReference(src) {
     try {
@@ -444,17 +695,24 @@
     const id = status?.session?.model_id;
     return models.find(m => m.id === id && m.category !== "Chat");
   }
+  const activeModel = () => models.find(m => m.id === status?.session?.model_id);
   function syncComposer() {
-    const m = activeMedia();
-    $("ref-pick").hidden = !m?.reference;
-    if (!m?.reference && reference) setReference(null);
+    const m = activeMedia(), model = activeModel(), can = S.reads(model);
+    // Sempre visível. Cinza quando o modelo lê só texto; o toque explica o motivo.
+    $("ref-pick").classList.toggle("off", !can.any);
+    $("ref-pick").setAttribute("aria-disabled", String(!can.any));
+    modelLabel($("chat-model"), model, status?.session ? "" : "Sem GPU · ");
+    $("ref-modes").hidden = !m || !reference;
+    if (status && ((reference && !can.image) || (textFile && !can.document))) { setReference(null); return toast("Anexo removido: o modelo ativo não lê este arquivo."); }
     const mode = document.querySelector('input[name="ref-mode"]:checked')?.value;
     $("btn-send").textContent = m ? (m.category === "Vídeo" ? "Gerar vídeo" : "Gerar imagem") : "Enviar";
     $("chat-hint").textContent = !status?.session ? "Conecte uma GPU na aba Início."
+      : textFile ? "O texto do arquivo vai junto com o pedido."
+      : reference && !m ? "A imagem vai ao modelo só neste pedido."
       : reference ? (m?.first_frame ? "A foto vira o primeiro quadro do vídeo. " : "") +
         (mode === "reinterpret" ? "Nova composição: descreva cena, pose e cenário." :
           "Preservar: descreva o que muda (cenário, roupa…). A semelhança não é garantida.")
-      : m ? "Ativo: " + m.name : "Modelo de chat ativo.";
+      : can.any ? "" : "Este modelo lê só a descrição em texto.";
   }
   document.querySelectorAll('input[name="ref-mode"]').forEach(r => r.onchange = syncComposer);
 
@@ -464,10 +722,13 @@
     if (!text) return toast("Escreva uma descrição.", true);
     try {
       if (!threadId) {
-        threadId = (await call("POST", "/m/threads", {title: text.slice(0, 50), private: threadPrivate})).id;
+        const created = await call("POST", "/m/threads", {title: text.slice(0, 50), private: threadPrivate, workspace: draftWorkspace});
+        threadId = created.id;
+        if (draftProtected) protectedOk.add(threadId);
         paintHead(text.slice(0, 50));
       }
-      const body = {thread_id: threadId, message: text};
+      const body = {thread_id: threadId, message: textFile ? text + "\n\nArquivo anexado · " + textFile.name + "\n" + textFile.text : text,
+        allow_protected: protectedOk.has(threadId)};
       if (reference) {
         body.reference = reference.split(",")[1];
         body.reference_mode = document.querySelector('input[name="ref-mode"]:checked').value;
@@ -476,30 +737,67 @@
       await call("POST", "/m/chat", body);
       $("prompt").value = "";
       setReference(null);
+      await loadMessages();
       watchChat();
-    } catch (err) { fail(err); $("btn-send").disabled = false; }
+    } catch (err) {
+      $("btn-send").disabled = false;
+      if (threadId && /proteg/i.test(err.message) && !protectedOk.has(threadId) && confirm("O projeto deste chat é protegido. Liberar com aprovação obrigatória de cada alteração?")) {
+        protectedOk.add(threadId);
+        return $("composer").requestSubmit();
+      }
+      fail(err);
+    }
   };
+
+  function paintRun(p) {
+    const box = $("chat-progress");
+    const resumable = !p?.active && p?.resumable;
+    box.hidden = !p?.active && !resumable;
+    if (box.hidden) return;
+    if (resumable) {
+      const go = make("button", {type: "button", className: "btn small primary", textContent: "Continuar de onde parou"});
+      go.onclick = async () => {
+        go.disabled = true;
+        try { await pc("POST", "studio/chat-resume?" + new URLSearchParams({thread_id: threadId, request_id: p.request_id})); watchChat(); }
+        catch (err) { go.disabled = false; fail(err); }
+      };
+      return box.replaceChildren(make("b", {textContent: "Pedido interrompido"}), make("div", {className: "muted small", textContent: p.last_error || p.model || ""}),
+        ...(p.partial_note ? [make("div", {textContent: p.partial_note})] : []), make("div", {className: "actions"}, go));
+    }
+    const v = S.job(p);
+    box.replaceChildren(
+      make("div", {className: "run-head"}, make("b", {textContent: v.title}), ...(v.percent === null ? [] : [make("span", {className: "run-pct", textContent: v.percent + "%"})])),
+      bar(v.percent),
+      make("div", {className: "run-meta"}, ...v.meta.map(t => make("span", {textContent: t}))),
+      ...(v.late ? [make("div", {className: "warn small", textContent: "⚠ " + v.late})] : []),
+      make("ol", {className: "run-steps"}, ...v.stages.map(s => make("li", {className: s.done ? "done" : "now"},
+        make("span", {textContent: (s.done ? "✓ " : "● ") + s.label}), make("small", {textContent: s.time})))),
+      ...(p.partial_note ? [make("div", {className: "partial", textContent: p.partial_note})] : []));
+  }
 
   function watchChat() {
     clearInterval(chatTimer);
     const tid = threadId;
     $("btn-send").disabled = true;
     $("btn-cancel-chat").hidden = false;
-    chatTimer = setInterval(async () => {
+    const tick = async () => {
       try {
         const p = await call("GET", "/m/chat/progress?thread_id=" + encodeURIComponent(tid));
-        const active = p.active ?? p.progress?.active;
-        $("chat-progress").hidden = !active;
-        $("chat-progress").textContent = (p.detail || p.progress?.detail || "Gerando…");
-        if (!active) {
+        if (threadId !== tid) return;
+        const atEnd = window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 160;
+        paintRun(p);
+        if (p.active && atEnd) toEnd();
+        if (!p.active) {
           clearInterval(chatTimer);
           chatTimer = null;
           $("btn-send").disabled = false;
           $("btn-cancel-chat").hidden = true;
-          if (threadId === tid) loadMessages();
+          loadMessages();
         }
       } catch { /* PC pode estar ocupado; tenta de novo */ }
-    }, 2000);
+    };
+    chatTimer = setInterval(tick, 1500);
+    tick();
   }
   $("btn-cancel-chat").onclick = async () => {
     try { await call("POST", "/m/chat/cancel?thread_id=" + encodeURIComponent(threadId), {}); toast("Parando…"); }
@@ -513,6 +811,43 @@
     Hub.setHost(host, JSON.parse(Hub.info()).port);
     toast("Endereço salvo. O certificado continua fixado.");
     refresh();
+  };
+  async function loadPcSettings() {
+    $("pc-settings").hidden = api < 3;
+    if (api < 3) return;
+    try {
+      const [prefs, mem, sync] = await Promise.all([pc("GET", "preferences"), pc("GET", "memory/status"), pc("GET", "sync/status")]);
+      $("set-engine").value = prefs.engine?.target || "colab";
+      $("set-engine-model").value = prefs.engine?.model || "";
+      $("set-memory").checked = !!mem.enabled;
+      $("set-memory").disabled = !mem.installed;
+      $("set-sync").checked = !!sync.enabled;
+      $("set-mirror").checked = !!sync.mirror_chats;
+      $("set-sync").disabled = $("set-mirror").disabled = !sync.google?.signed_in;
+      $("pc-sync-note").hidden = !!sync.google?.signed_in;
+    } catch (err) { fail(err); }
+  }
+  $("btn-engine-save").onclick = async () => {
+    const target = $("set-engine").value;
+    if (["api", "ssh"].includes(target) && !confirm("Esta opção é cobrada pelo provedor, à parte dos CCUs. Usar?")) return;
+    try {
+      const e = (await pc("GET", "preferences")).engine || {}, ssh = e.ssh || {};
+      await pc("POST", "engines/select", {target, model: $("set-engine-model").value.trim(), provider: e.provider || "",
+        ssh_host: ssh.host || "", ssh_user: ssh.user || "", ssh_port: ssh.port || 22, ssh_key: ssh.key || ""});
+      toast(target === "colab" ? "Usando o Google Colab." : "Vale quando não há máquina do Colab conectada.");
+    } catch (err) { fail(err); loadPcSettings(); }
+  };
+  for (const [id, path] of [["set-memory", "memory/enable"], ["set-sync", "sync/enable"], ["set-mirror", "sync/mirror"]]) {
+    $(id).onchange = async e => {
+      if (id === "set-mirror" && e.target.checked && !confirm("Enviar títulos e textos dos chats salvos à pasta oculta do Studio no seu Google Drive?")) { e.target.checked = false; return; }
+      try { await pc("POST", path, {enabled: e.target.checked}); toast("Ajuste salvo no PC."); }
+      catch (err) { fail(err); loadPcSettings(); }
+    };
+  }
+  $("btn-balance-save").onclick = async () => {
+    const value = Number($("set-balance").value);
+    if ($("set-balance").value === "" || !(value >= 0)) return toast("Digite o saldo em CCU.", true);
+    try { await pc("POST", "usage/manual", {balance_ccu: value}); toast("Saldo manual registrado."); refresh(); } catch (err) { fail(err); }
   };
   $("btn-unpair").onclick = () => {
     if (!confirm("Desparear este celular? Será preciso um novo código do PC.")) return;
@@ -530,6 +865,12 @@
   }
   let syncTimer = null, syncBusy = false, pcState = null;
   const pending = new Map(); // id do pedido → descrição
+  let pcPlan = null, pcChats = [];
+  function paintPcChat() {
+    const chat = pcChats.find(c => c.id === $("pc-thread").value);
+    $("pc-messages").replaceChildren(...(chat?.messages || []).map(m => make("div", {className: "msg" + (m.role === "user" ? " user" : ""),
+      textContent: m.content + (m.media ? "\n[" + (m.media === "mp4" ? "Vídeo" : "Imagem") + " disponível no PC ou na mesma rede]" : "")})));
+  }
   const ago = iso => {
     const s = (Date.now() - Date.parse(iso)) / 1000;
     return isFinite(s) ? (s < 60 ? "agora" : clock(s) + " atrás") : "—";
@@ -560,7 +901,7 @@
     const pill = $("pc-state");
     pill.textContent = on ? "PC ligado" : "PC desligado";
     pill.className = "pill " + (on ? "ok" : "bad");
-    for (const id of ["btn-pc-refresh", "btn-pc-stop-session", "btn-pc-switch", "btn-pc-send"]) $(id).disabled = !on;
+    for (const id of ["btn-pc-refresh", "btn-pc-stop-session", "btn-pc-switch", "btn-pc-send", "btn-pc-new", "btn-pc-rename", "btn-pc-delete", "btn-pc-plan", "btn-pc-start", "btn-pc-cancel"]) $(id).disabled = !on;
     if (!pc) { fill($("pc-model"), [], String); fill($("pc-thread"), [], String); $("pc-session").textContent = $("pc-bal").textContent = $("pc-last").textContent = "—"; $("pc-colab").textContent = "—"; $("pc-jobs").textContent = "O PC ainda não ligou a sincronização."; return; }
     const colab = pc.colab || {};
     $("pc-colab").textContent = (colab.account && colab.account.email_masked) || "não conectada";
@@ -568,6 +909,11 @@
     $("pc-session").textContent = colab.session ? (colab.session.gpu || "GPU") + " · " + (colab.session.model || "sem modelo") : "Nenhuma";
     fill($("pc-model"), pc.models || [], m => m.name);
     fill($("pc-thread"), pc.threads || [], t => t.title || t.id);
+    $("pc-mirror-off").hidden = !!pc.mirror_chats;
+    const link = pc.connection || {}, linking = ["connecting", "switching_model"].includes(link.state), cv = S.connection(link);
+    $("pc-connection").hidden = !linking && link.state !== "failed";
+    $("pc-connection").textContent = linking ? cv.headline + " · " + (link.detail || "") + " · " + cv.eta : link.detail || "";
+    $("btn-pc-cancel").hidden = !linking;
     const box = $("pc-jobs");
     box.innerHTML = "";
     const titles = Object.fromEntries((pc.threads || []).map(t => [t.id, t.title]));
@@ -577,7 +923,7 @@
       const row = document.createElement("div");
       row.className = "job";
       const t = document.createElement("span");
-      t.textContent = (titles[j.thread_id] || "Chat") + (j.detail ? " · " + j.detail : "") + (Number.isFinite(j.percent) ? " · " + j.percent + "%" : "");
+      t.textContent = (titles[j.thread_id] || "Chat") + " · " + S.jobLine({...j, media: true});
       const b = document.createElement("button");
       t.textContent += " · Tentativa " + (j.attempts || 1);
       b.className = j.active ? "btn small danger" : "btn small";
@@ -592,6 +938,11 @@
       if (!results[id]) continue;
       pending.delete(id);
       const r = results[id];
+      if (r.ok && r.data?.plan_id) {
+        pcPlan = r.data.plan_id;
+        paintPlan($("pc-plan"), r.data);
+        $("btn-pc-start").hidden = !r.data.viable;
+      }
       toast(what + (r.ok ? ": feito no PC." : ": o PC recusou. " + r.error), !r.ok);
     }
     $("pc-last").textContent = pending.size ? "Esperando o PC ler " + pending.size + " pedido(s)…" : "";
@@ -603,6 +954,8 @@
     try {
       paintPc(await bridge("syncTick", JSON.stringify({online: true, screen, paired: JSON.parse(Hub.info()).paired,
         session: st.session ? {gpu: st.session.gpu || null} : null})));
+      pcChats = pcState?.mirror_chats ? (await bridge("syncChats")).chats || [] : [];
+      paintPcChat();
     } catch (err) { paintPc(null); $("pc-last").textContent = err.message; }
     finally { syncBusy = false; }
   }
@@ -644,6 +997,30 @@
     command("send_message", {thread_id: tid, message: msg}, "Mensagem ao PC");
     $("pc-msg").value = "";
   };
+  $("pc-thread").onchange = paintPcChat;
+  $("btn-pc-new").onclick = () => {
+    const title = prompt("Nome do novo chat. Ele usa o mesmo projeto do chat escolhido:");
+    if (title?.trim()) command("new_chat", {thread_id: $("pc-thread").value, message: title.trim().slice(0, 100)}, "Criar chat");
+  };
+  $("btn-pc-rename").onclick = () => {
+    const title = $("pc-thread").value && prompt("Novo nome do chat:");
+    if (title?.trim()) command("rename_chat", {thread_id: $("pc-thread").value, message: title.trim().slice(0, 100)}, "Renomear chat");
+  };
+  $("btn-pc-delete").onclick = () => {
+    if ($("pc-thread").value && confirm("Excluir este chat no PC?")) command("delete_chat", {thread_id: $("pc-thread").value}, "Excluir chat");
+  };
+  $("btn-pc-plan").onclick = () => {
+    $("pc-plan").hidden = $("btn-pc-start").hidden = true;
+    if ($("pc-model").value) command("plan_session", {gpu: $("pc-gpu").value, model_id: $("pc-model").value}, "Simular custo");
+  };
+  $("pc-gpu").onchange = $("pc-model").onchange = () => { pcPlan = null; $("pc-plan").hidden = $("btn-pc-start").hidden = true; };
+  $("btn-pc-start").onclick = () => {
+    if (!pcPlan) return;
+    command("start_session", {plan_id: pcPlan}, "Conectar GPU");
+    pcPlan = null;
+    $("pc-plan").hidden = $("btn-pc-start").hidden = true;
+  };
+  $("btn-pc-cancel").onclick = () => { if (confirm("Cancelar a conexão e liberar a GPU?")) command("cancel_connect", {}, "Cancelar conexão"); };
   $("btn-colab-notebook").onclick = () => { if (!Hub.openColabNotebook()) toast("Este build não tem o endereço do caderno.", true); };
   clearInterval(syncTimer);
   syncTimer = setInterval(syncTick, 20000);
@@ -670,6 +1047,7 @@
     // Chats privados valem só enquanto o app está aberto: descarta os da execução anterior.
     call("GET", "/m/hello").then(h => {
       api = Number(h.api) || 1;
+      if (api < 3) toast("Atualize o Studio do PC para a versão 1.5.0 para usar todos os recursos.", true);
       $("btn-new-private").classList.toggle("off", api < 2);
       if (api >= 2) call("POST", "/m/private/close", {}).catch(() => {});
     }).catch(() => {});

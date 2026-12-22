@@ -82,3 +82,43 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   padding: 10px; border: 1px dashed var(--accent); border-radius: 12px; user-select: all; }
 .job { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .job span { overflow: hidden; text-overflow: ellipsis; }
+/* Espelho do PC: andamento, modelos e propostas */
+.warn { color: var(--warn); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+label.check input { width: 22px; min-height: 22px; flex: none; accent-color: var(--accent); }
+.bar div.waiting { background: linear-gradient(90deg, #12344d, #0284c7, #12344d); background-size: 200% 100%; animation: waiting 1.6s linear infinite; }
+@keyframes waiting { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .bar div.waiting { animation: none; } }
+.run { display: grid; gap: 8px; white-space: normal; border-color: #0284c7; }
+.run-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.run-pct { white-space: nowrap; font-size: 22px; font-weight: 800; color: var(--ok); }
+.run-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted); }
+.run-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.run-steps li { display: flex; justify-content: space-between; gap: 10px; }
+.run-steps small { white-space: nowrap; }
+.run-steps .done span { color: var(--ok); } .run-steps .now span { color: var(--accent); font-weight: 600; }
+.partial { white-space: pre-wrap; }
+.model-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 10px 12px; font: inherit; color: var(--text);
+  background: #0d1626; border: 1px solid var(--line); border-radius: 10px; }
+.model-button.small { min-height: 40px; padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.model-button::after { content: "▾"; color: var(--muted); }
+.model-name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-icons { letter-spacing: 3px; white-space: nowrap; }
+.model-info { display: grid; gap: 6px; font-size: 13px; }
+.read-row.off { color: var(--muted); filter: grayscale(1); }
+.model-info dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 4px 0; } .model-info dt { color: var(--muted); } .model-info dd { margin: 0; }
+.model-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 4px; font: inherit; color: var(--text); background: none;
+  border: 0; border-bottom: 1px solid var(--line); }
+.sheet { width: 100%; max-width: 640px; max-height: 86vh; margin: auto auto 0; padding: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 18px 18px 0 0; }
+.sheet::backdrop { background: #030711c4; }
+.sheet-body { display: grid; gap: 8px; } .sheet h3 { margin: 12px 0 0; font-size: 14px; color: var(--accent); }
+.sheet h2 { flex: 1; overflow-wrap: anywhere; } .list-head h2 { flex: 1; margin: 0; }
+.ref-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; } .tools span { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #1e293b; color: var(--muted); }
+.action { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #0d1626; }
+.msg pre { overflow-x: auto; white-space: pre; font-size: 12px; padding: 8px; border-radius: 8px; background: #0d1626; }
+.action pre { overflow-x: auto; max-height: 260px; font-size: 12px; white-space: pre; margin: 8px 0; }
+details summary { min-height: 40px; display: flex; align-items: center; color: var(--accent); font-size: 14px; }
+.pc-messages { max-height: 50vh; overflow-y: auto; }
+.model-info small { overflow-wrap: anywhere; }

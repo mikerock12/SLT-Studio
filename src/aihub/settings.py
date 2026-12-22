@@ -210,6 +210,8 @@ class ModelEntry(BaseModel):
     min_free_vram_gib: float
     recommended_vram_gib: float
     supports_tools: bool = True
+    # Lê imagens, conforme "Input: Text, Image" na página oficial da tag usada.
+    vision: bool = False
     supports_responses_api_via_gateway: bool = True
     chat_template_parser: str = "default"
     compatible_engines: list[str] = Field(default_factory=lambda: ["ollama"])

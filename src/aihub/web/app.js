@@ -58,7 +58,7 @@
   }
 
   function fmtClock(sec) {
-    if (sec === null || sec === undefined || sec < 0) return "calculando...";
+    if (sec === null || sec === undefined || sec < 0) return "—";
     const s = Math.max(0, Math.round(sec));
     const m = Math.floor(s / 60);
     const rem = s % 60;
@@ -102,11 +102,11 @@
       btnSwitch.disabled = true;
       progCard.classList.remove("hidden");
 
-      const pct = Number(prog.percent || 0).toFixed(1);
+      const view = SltShared.connection(prog), pct = view.headline;
       banner.className = "conn-banner conn-banner-connecting";
       bannerIcon.textContent = "🔵";
-      bannerTxt.innerHTML = `<strong>${pState === "switching_model" ? "TROCANDO MODELO NA GPU COLAB" : "CONECTANDO À MÁQUINA DO GOOGLE COLAB"} (${pct}%)</strong> — ${escapeHtml(prog.detail || "Preparando ambiente...")}`;
-      engBadge.textContent = `⏳ ${pct}%`;
+      bannerTxt.innerHTML = `<strong>${pState === "switching_model" ? "TROCANDO MODELO NA GPU COLAB" : "CONECTANDO À MÁQUINA DO GOOGLE COLAB"} (${pct})</strong> — ${escapeHtml(prog.detail || "Preparando ambiente...")}`;
+      engBadge.textContent = `⏳ ${pct}`;
       engBadge.className = "pill pill-info";
 
       document.getElementById("prog-title").textContent =
@@ -114,13 +114,13 @@
           ? `🔄 Carregando modelo ${prog.model_id || ""} na GPU Colab...`
           : `🔵 Conectando à GPU ${prog.detected_gpu || prog.requested_gpu || "Colab"} + ${prog.model_id || ""}`;
       document.getElementById("prog-detail").textContent = prog.detail || "";
-      document.getElementById("prog-pct").textContent = `${pct}%`;
-      document.getElementById("prog-fill").style.width = `${Math.min(100, Math.max(2, Number(pct)))}%`;
+      document.getElementById("prog-pct").textContent = pct;
+      const fill = document.getElementById("prog-fill");
+      fill.classList.toggle("waiting", view.percent === null);
+      fill.style.width = view.percent === null ? "100%" : `${view.percent}%`;
       document.getElementById("prog-elapsed").textContent = `⏱️ Decorrido: ${fmtClock(prog.elapsed_seconds || 0)}`;
-      document.getElementById("prog-eta").textContent =
-        prog.eta_seconds !== null && prog.eta_seconds !== undefined
-          ? `⏳ Tempo estimado restante: ~${fmtClock(prog.eta_seconds)}`
-          : "⏳ Tempo estimado restante: calculando...";
+      document.getElementById("prog-eta").textContent = "⏳ " + view.eta;
+      document.getElementById("prog-signal").textContent = [view.signal, view.machine].filter(Boolean).join(" · ");
 
       if (prog.bytes_total && prog.bytes_total > 0) {
         const gb = n => (n / (1024 ** 3)).toLocaleString("pt-BR", {minimumFractionDigits:2, maximumFractionDigits:2});
@@ -131,7 +131,7 @@
         document.getElementById("prog-speed").textContent = `🚀 Velocidade: ${Number(prog.speed_mbps || 0).toLocaleString("pt-BR", {maximumFractionDigits:1})} MB/s`;
       } else {
         document.getElementById("prog-bytes").textContent = `📦 Etapa: ${prog.stage || "preparação"}`;
-        document.getElementById("prog-speed").textContent = prog.detected_gpu ? `🖥️ GPU: ${prog.detected_gpu}` : "🚀 Aguardando stream";
+        document.getElementById("prog-speed").textContent = prog.detected_gpu ? `🖥️ GPU: ${prog.detected_gpu}` : "";
       }
 
       const stepsBox = document.getElementById("prog-steps");
@@ -293,8 +293,8 @@
   });
 
   // --- Compatibilidade GPU x Modelo & Estimativa Instantânea ---
-  const useDrive = id => !!overview?.media?.some(m => m.id === id) &&
-    localStorage.getItem("studio-drive-cache:" + id) === "1";
+  const useDrive = id => !!overview?.media?.some(m => m.id === id) && !!overview.model_settings?.[id]?.drive_cache;
+  const selectedModel = () => selectedMedia() || overview?.models?.find(m => m.id === el("sel-model").value);
   const selectedMedia = () => overview?.media?.find(m => m.id === el("sel-model").value);
   const originalPlaceholder = document.getElementById("inp-chat").placeholder;
   function populateModelsForGpu() {
@@ -320,6 +320,103 @@
       .find(id => Array.from(selModel.options).some(o => o.value === id)) || selModel.options[0]?.value;
     updateCompatibilityHint();
   }
+
+  // Lista de modelos com o que cada um lê. O <select> escondido continua sendo o valor oficial.
+  const modelById = id => [...(overview?.media || []), ...(overview?.models || [])].find(m => m.id === id);
+  function drawModelButton() {
+    const m = selectedModel(), button = el("model-button");
+    button.replaceChildren();
+    const name = document.createElement("span"), icons = document.createElement("span");
+    name.className = "model-name";
+    name.textContent = m ? m.name || m.display_name || m.id : "Escolha um modelo";
+    icons.className = "model-icons";
+    icons.textContent = m ? SltShared.icons(m) : "";
+    button.append(name, icons);
+    button.title = m ? SltShared.reads(m).list.map(r => r.icon + " " + r.text).join("\n") : "";
+  }
+  function drawModelInfo(m) {
+    const box = el("model-info");
+    box.replaceChildren();
+    if (!m) return;
+    const title = document.createElement("strong");
+    title.textContent = m.name || m.display_name || m.id;
+    box.append(title);
+    for (const r of SltShared.reads(m).list) {
+      const row = document.createElement("div");
+      row.className = "read-row" + (r.on ? "" : " off");
+      row.textContent = r.icon + " " + r.name + ": " + r.text;
+      box.append(row);
+    }
+    const table = document.createElement("dl");
+    for (const [k, v] of SltShared.details(m)) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = k;
+      dd.textContent = v;
+      table.append(dt, dd);
+    }
+    box.append(table);
+    if (m.note) box.append(Object.assign(document.createElement("small"), {textContent: m.note}));
+  }
+  function closeModels(focus = false) {
+    el("model-popup").hidden = true;
+    el("model-button").setAttribute("aria-expanded", "false");
+    if (focus) el("model-button").focus();
+  }
+  function openModels() {
+    if (!overview) return;
+    const list = el("model-list"), select = el("sel-model"), vram = GPU_VRAM_GIB[el("sel-gpu").value] || 15;
+    list.replaceChildren();
+    for (const group of select.querySelectorAll("optgroup")) {
+      list.append(Object.assign(document.createElement("div"), {className: "model-group", textContent: group.label}));
+      for (const option of group.children) {
+        const m = modelById(option.value), row = document.createElement("button");
+        if (!m) continue;
+        row.type = "button";
+        row.className = "model-row";
+        row.dataset.id = m.id;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(m.id === select.value));
+        const name = document.createElement("span"), icons = document.createElement("span"), size = document.createElement("small");
+        name.className = "model-name";
+        name.textContent = (m.name || m.display_name || m.id) + (m.adult ? " · uncensored" : "");
+        icons.className = "model-icons";
+        for (const r of SltShared.reads(m).list) {
+          if (r.on) icons.append(Object.assign(document.createElement("span"), {textContent: r.icon, title: r.text}));
+        }
+        const fits = m.min_free_vram_gib <= vram;
+        size.className = fits ? "" : "warn";
+        size.textContent = (fits ? "" : "⚠ ") + m.min_free_vram_gib + " GiB";
+        row.append(name, icons, size);
+        row.onmouseenter = row.onfocus = () => drawModelInfo(m);
+        row.onclick = () => {
+          closeModels(true);
+          if (select.value === m.id) return;
+          select.value = m.id;
+          select.dispatchEvent(new Event("change"));
+        };
+        list.append(row);
+      }
+    }
+    const box = el("model-button").getBoundingClientRect(), popup = el("model-popup");
+    popup.hidden = false;
+    popup.style.top = box.bottom + 6 + "px";
+    popup.style.left = Math.max(8, Math.min(box.left, innerWidth - popup.offsetWidth - 8)) + "px";
+    el("model-button").setAttribute("aria-expanded", "true");
+    drawModelInfo(selectedModel());
+    (list.querySelector('[aria-selected="true"]') || list.querySelector(".model-row"))?.focus();
+  }
+  document.getElementById("model-button").onclick = () => el("model-popup").hidden ? openModels() : closeModels();
+  document.getElementById("model-list").addEventListener("keydown", e => {
+    const rows = Array.from(el("model-list").querySelectorAll(".model-row")), at = rows.indexOf(document.activeElement);
+    const next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1}[e.key];
+    if (e.key === "Escape") { e.preventDefault(); closeModels(true); }
+    else if (e.key === "Tab") closeModels();
+    else if (next !== undefined) { e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, next))]?.focus(); }
+  });
+  document.addEventListener("pointerdown", e => {
+    if (!el("model-popup").hidden && !e.target.closest("#model-popup,#model-button")) closeModels();
+  });
+  window.addEventListener("resize", () => closeModels());
 
   // Ponte com o app Android: liga/desliga, código de uso único e aparelhos pareados.
   let mobileTimer = null;
@@ -456,11 +553,11 @@
     const media = selectedMedia();
     const modelObj = media || overview?.models?.find(m => m.id === modelId);
     refreshHfAccess();
+    drawModelButton();
     el("sel-ctx").hidden = !!media;
     el("sel-shape").closest(".ctrl-group").querySelector("label").textContent = media ? "Memória da máquina" : "PC remoto / contexto";
     if (overview?.active_session && el("live-progress-card").classList.contains("hidden"))
       el("btn-switch-model").disabled = !!media && overview.active_session.model_id === modelId;
-    el("sel-model").title = modelObj?.name || modelId;
     el("btn-switch-model").textContent = overview?.active_session?.model_id === modelId ? (media ? "Pronto" : "Aplicar") : "Baixar e ativar";
     el("inp-chat").placeholder = media ? "Descreva " + (media.category === "Imagem" ? "a imagem" : "o vídeo") + " que deseja gerar…" : originalPlaceholder;
     const hero = document.querySelector(".welcome-hero:not(#media-intro)");
@@ -746,6 +843,7 @@
   const textExtensions = ".txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.rs,.cs,.yaml,.yml";
   // O catálogo define quais modelos aceitam referência; não há lista paralela.
   const acceptsReference = () => !!selectedMedia()?.reference;
+  const reads = () => SltShared.reads(selectedModel());
   const referenceModes = () => document.querySelectorAll('input[name="reference-mode"]');
   let readingFile = false;
 
@@ -754,7 +852,8 @@
     const preview = el("attachment-preview");
     el("attachment").hidden = !file;
     el("attachment-name").textContent = file?.name || "";
-    el("reference-control").hidden = preview.hidden = !file?.image;
+    preview.hidden = !file?.image;
+    el("reference-control").hidden = !file?.image || !selectedMedia();
     if (file?.image) {
       preview.src = file.image;
       referenceModes().forEach(r => r.checked = r.value === file.mode);
@@ -773,8 +872,10 @@
     refreshAttachment();
   };
   el("attach-file").onclick = () => {
+    const can = reads();
+    if (!can.any) return notify(SltShared.attachReason(selectedModel()));
     const input = el("chat-file");
-    input.accept = acceptsReference() ? imageTypes.join(",") : textExtensions;
+    input.accept = [can.image && imageTypes.join(","), can.document && textExtensions].filter(Boolean).join(",");
     input.value = "";
     input.click();
   };
@@ -785,8 +886,9 @@
     readingFile = true;
     syncComposer();
     try {
-      const item = {name:file.name};
-      if (acceptsReference()) {
+      const item = {name:file.name}, can = reads();
+      if (!can.any) throw new Error(SltShared.attachReason(selectedModel()));
+      if (can.image && (!can.document || file.type.startsWith("image/"))) {
         if (!imageTypes.includes(file.type) || file.size > 16*1024**2)
           throw new Error("Use PNG, JPEG ou WebP de até 16 MB.");
         // Reexporta somente os pixels, sem nome, caminho, EXIF ou localização.
@@ -807,8 +909,8 @@
           item.mode = "preserve";
         } finally { bitmap.close(); }
       } else {
-        if (selectedMedia() || file.size > 32768 || !textExtensions.split(",").some(ext => file.name.toLowerCase().endsWith(ext)))
-          throw new Error("No chat de código use texto de até 32 KiB. Para imagens, escolha um modelo que aceite referência.");
+        if (file.size > 32768 || !textExtensions.split(",").some(ext => file.name.toLowerCase().endsWith(ext)))
+          throw new Error("Use um arquivo de texto de até 32 KiB. Para imagens, escolha um modelo com o ícone 👁.");
         item.text = await file.text();
         if (!item.text.trim() || item.text.includes("\0")) throw new Error("Arquivo de texto vazio ou inválido.");
       }
@@ -822,7 +924,7 @@
   }
   el("chat-file").onchange = e => attachFile(e.target.files[0]);
   el("inp-chat").addEventListener("paste", e => {
-    if (acceptsReference() && e.clipboardData.files.length) {
+    if (reads().image && e.clipboardData.files.length) {
       e.preventDefault();
       attachFile(e.clipboardData.files[0]);
     }
@@ -836,8 +938,13 @@
     const file = attachments.get(currentThreadId);
     el("btn-send-chat").disabled = busy || readingFile || (!media && !activeWorkspace);
     el("attach-file").disabled = busy || readingFile;
-    el("attach-file").hidden = !!media && !acceptsReference();
-    el("attach-file").title = acceptsReference() ? "Imagem de referência · PNG, JPEG ou WebP" : "Anexar texto ao pedido";
+    // Sempre visível. Cinza quando o modelo lê só a descrição; o clique explica o motivo.
+    const can = reads();
+    el("attach-file").classList.toggle("off", !can.any);
+    el("attach-file").setAttribute("aria-disabled", String(!can.any));
+    el("attach-file").title = SltShared.attachReason(selectedModel());
+    if (!file) el("reference-control").hidden = true;
+    else el("reference-control").hidden = !file.image || !media;
     const ready = overview?.active_session?.model_id === el("sel-model").value;
     el("btn-send-chat").textContent = busy ? "Em andamento" : media ? "Gerar " + media.category.toLowerCase() : "Enviar ↵";
     el("composer-hint").textContent = privacy
@@ -846,7 +953,8 @@
           (ready ? "Só a descrição é enviada. O resultado fica nesta conversa." :
              "Selecione " + (overview?.active_session ? "Baixar e ativar" : "Conectar e baixar") + " para usar " + media.name + ".")
         : initialHint;
-    if (file) el("composer-hint").textContent = file.image
+    if (file?.image && !media) el("composer-hint").textContent = "A imagem vai ao modelo só neste pedido.";
+    else if (file) el("composer-hint").textContent = file.image
       ? (media?.reference?.first_frame
           ? "A imagem vai ao Colab e vira o primeiro quadro do vídeo. "
           : "A imagem vai ao Colab. ") +
@@ -865,17 +973,35 @@
     const stream = el("chat-messages");
     let card = el("pending-spinner");
     if (!cp?.active && !(cp?.resumable && cp.partial_note)) { card?.remove(); return; }
+    const atEnd = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
     if (!card) {
       card = document.createElement("div");
       card.id = "pending-spinner";
       card.className = "msg-bubble msg-assistant";
       stream.appendChild(card);
-      stream.scrollTop = stream.scrollHeight;
     }
-    card.innerHTML = '<strong>' + escapeHtml(cp.active ? cp.detail : "Trecho salvo · Continue em Trabalhos") + ' · ' + Number(cp.percent || 0) + '% · ' + fmtClock(cp.elapsed_seconds || 0)
-      + '</strong><progress max="100" value="' + Number(cp.percent || 0) + '"></progress>'
+    const v = SltShared.job(cp);
+    const title = cp.active ? v.title : "Trecho salvo · Continue em Trabalhos";
+    const bar = !cp.active ? "" : v.percent === null ? '<progress aria-label="Sem porcentagem medida"></progress>'
+      : '<progress max="100" value="' + v.percent + '"></progress>';
+    card.innerHTML = '<div class="run-head"><strong>' + escapeHtml(title) + '</strong>'
+      + (cp.active && v.percent !== null ? '<span class="run-pct">' + v.percent + '%</span>' : '') + '</div>' + bar
+      + (cp.active ? '<div class="run-meta">' + v.meta.map(t => '<span>' + escapeHtml(t) + '</span>').join("") + '</div>' : '')
+      + (cp.active && v.late ? '<div class="warning-note">⚠ ' + escapeHtml(v.late) + '</div>' : '')
+      + (cp.active && v.stages.length ? '<ol class="run-steps">' + v.stages.map(s => '<li class="' + (s.done ? "done" : "now") + '"><span>'
+          + (s.done ? "✓ " : "● ") + escapeHtml(s.label) + '</span><small>' + escapeHtml(s.time) + '</small></li>').join("") + '</ol>' : '')
       + '<div class="tool-pills">' + (cp.tools_done || []).map(t => '<span class="tool-pill">'+escapeHtml(t)+'</span>').join("") + '</div>'
-      + escapeHtml(cp.partial_note);
+      + '<div class="msg-content">' + formatMarkdownLite(cp.partial_note) + '</div>';
+    if (atEnd) stream.scrollTop = stream.scrollHeight;
+  }
+  // Uma imagem que termina de abrir não pode empurrar o andamento para fora da vista.
+  let chatAtEnd = true;
+  el("chat-messages").addEventListener("scroll", e => {
+    const s = e.currentTarget;
+    chatAtEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+  });
+  for (const type of ["load", "loadedmetadata"]) {
+    el("chat-messages").addEventListener(type, e => { if (chatAtEnd) e.currentTarget.scrollTop = e.currentTarget.scrollHeight; }, true);
   }
 
   function watch(tid, cp) {
@@ -924,6 +1050,17 @@
   }
   setInterval(() => syncThreads().catch(() => {}), 5000);
 
+  // GPU conectada, trocada ou desligada pelo celular aparece aqui sem recarregar a janela.
+  let sessionSig = "";
+  async function syncSession() {
+    if (document.hidden || progressPollTimer || !overview) return;
+    const p = await api("/api/session/progress");
+    const sig = JSON.stringify([p.state, p.session_name, p.model_id]);
+    if (sessionSig && sig !== sessionSig) await loadOverview();
+    sessionSig = sig;
+  }
+  setInterval(() => syncSession().catch(() => {}), 4000);
+
   function paintJobs(threads) {
     const panel = el("studio-jobs");
     if (!panel) return;
@@ -940,9 +1077,11 @@
       const label = document.createElement("div");
       label.textContent = title + " · Tentativa " + job.attempts;
       const info = document.createElement("small");
-      info.textContent = (active ? job.detail : "Interrompido · " + job.model) + " · " + job.percent + "%";
+      info.textContent = active ? SltShared.jobLine(job) : "Interrompido · " + job.model;
       const bar = document.createElement("progress");
-      bar.max = 100; bar.value = job.percent;
+      bar.max = 100;
+      if (job.percent !== null && job.percent !== undefined) bar.value = job.percent;
+      bar.hidden = !active;
       const action = document.createElement("button");
       action.className = "btn btn-xs" + (active ? " btn-danger" : "");
       action.textContent = active ? "Parar" : "Continuar de onde parou";
@@ -979,8 +1118,8 @@
       row.innerHTML = '<button class="thread-open"><div class="thread-title"></div><div class="thread-sub"></div></button>'
         + '<button class="btn btn-xs more" aria-label="Opções da conversa" title="Opções da conversa">•••</button>';
       row.querySelector(".thread-title").textContent = (isPrivate(t.id) ? "🔒 " : "") + t.title;
-      row.querySelector(".thread-sub").textContent = (t.active ? "● Em andamento · " : "") + t.workspace_path.split(/[\\/]/).pop();
-      if (!isPrivate(t.id)) row.querySelector(".thread-sub").textContent += " · Chat " + t.id.slice(-6);
+      row.querySelector(".thread-sub").textContent = [t.active && "● Em andamento", t.workspace_path.split(/[\\/]/).pop(),
+        !isPrivate(t.id) && "Chat " + t.id.slice(-6)].filter(Boolean).join(" · ");
       row.querySelector(".thread-open").onclick = () => selectThread(t.id).catch(report);
       row.querySelector(".more").onclick = () => {
         currentMenu = t;
@@ -1069,6 +1208,13 @@
   };
   menuAction("menu-child", t => createNewThread(isPrivate(t.id), t.id));
   menuAction("menu-save", t => savePrivate(t.id));
+  menuAction("menu-rename", async t => {
+    const title = prompt("Novo nome da conversa:", t.title);
+    if (!title?.trim()) return;
+    const saved = await api(threadUrl(t.id) + "/rename", "POST", {title: title.trim().slice(0, 100)});
+    if (currentThreadId === t.id) el("lbl-thread-title").textContent = (isPrivate(t.id) ? "🔒 " : "") + saved.title;
+    await loadThreads();
+  });
   menuAction("menu-project", t => chooseProject(t));
   menuAction("menu-delete", async t => {
     if (!confirm("Excluir este chat e suas propostas? Os subchats mantêm suas cópias do histórico.")) return;
@@ -1180,7 +1326,7 @@
         el(overview?.active_session ? "btn-switch-model" : "btn-connect-colab").click();
         return notify("Seu texto foi mantido. Envie quando o modelo estiver pronto.");
       }
-      if (file && (file.image ? !acceptsReference() : media))
+      if (file && (file.image ? !reads().image : !reads().document))
         throw new Error("Este modelo não aceita o anexo. Remova o arquivo ou troque o modelo.");
       if (!tid) {
         tid = await createNewThread(false, null, media ? "" : activeWorkspace);
@@ -1197,7 +1343,8 @@
       const {progress} = await api("/api/studio/chat-async","POST",{
         thread_id:tid, message:file?.text ? msg + "\n\nArquivo anexado · " + file.name + "\n" + file.text : msg, workspace:activeWorkspace, allow_protected:allowProtectedWs,
         generation:media ? {} : chatSettings(modelId),
-        media:media ? {model_id:modelId,params:preferences(modelId),
+        image:!media && file?.image ? file.image.split(",")[1] : null,
+        media:media ? {model_id:modelId,params:mediaSettings(modelId),
           ...(file?.image ? {reference:file.image.split(",")[1],reference_mode:file.mode} : {})} : null
       });
       drafts.delete(tid);
@@ -1285,7 +1432,8 @@
     stream.innerHTML = messages
       .map((m,index) => {
         if (m.role === "user") {
-          return `<div class="msg-bubble msg-user"><div class="msg-content">${escapeHtml(m.content)}</div></div>`;
+          const clip = m.metrics?.attachment ? '<div class="small-note">📎 Imagem anexada</div>' : "";
+          return `<div class="msg-bubble msg-user"><div class="msg-content">${escapeHtml(m.content)}</div>${clip}</div>`;
         }
 
         const toolsHtml = (m.tool_events || []).length
@@ -1747,10 +1895,24 @@
   });
 
   // Preferências numéricas por modelo. Nunca armazenar mensagens, caminhos ou fluxos.
-  const keyFor = id => "studio-model-v1/" + id;
-  function preferences(id) {
-    try { return JSON.parse(localStorage.getItem(keyFor(id)) || "{}"); }
-    catch { return {}; }
+  // Ficam no PC, para valerem também no celular.
+  const preferences = id => overview?.model_settings?.[id] || {};
+  const mediaSettings = id => Object.fromEntries(Object.entries(preferences(id)).filter(([k]) => k !== "drive_cache"));
+  async function saveSettings(id, values) {
+    overview.model_settings = (await api("/api/preferences/models", "POST", {model_id: id, values})).model_settings;
+  }
+  // Até a versão 1.4 os ajustes ficavam só nesta janela. Leva uma vez para o PC.
+  async function migrateSettings() {
+    const old = Object.keys(localStorage).filter(k => k.startsWith("studio-model-v1/") || k.startsWith("studio-drive-cache:"));
+    for (const id of new Set(old.map(k => k.replace(/^studio-(model-v1\/|drive-cache:)/, "")))) {
+      try {
+        const values = JSON.parse(localStorage.getItem("studio-model-v1/" + id) || "{}");
+        if (localStorage.getItem("studio-drive-cache:" + id) === "1") values.drive_cache = 1;
+        if (modelById(id) && !overview.model_settings?.[id] && Object.keys(values).length) await saveSettings(id, values);
+        localStorage.removeItem("studio-model-v1/" + id);
+        localStorage.removeItem("studio-drive-cache:" + id);
+      } catch { /* Tenta de novo na próxima abertura. */ }
+    }
   }
   function chatSettings(id) {
     const {temperature, top_p, max_tokens} = preferences(id);
@@ -1890,17 +2052,18 @@
   el("sel-model").addEventListener("change", async () => {
     const chosen = el("sel-model").value;
     if (await ensureAdultUnlocked(chosen)) lastModelChoice = chosen;
-    else if (lastModelChoice) el("sel-model").value = lastModelChoice;
+    else if (lastModelChoice) { el("sel-model").value = lastModelChoice; updateCompatibilityHint(); }
   });
   for (const id of ["machine","category","fits"]) el(id).onchange = () => filterCatalog(el("catalog-model").value);
   el("catalog-model").onchange = () => drawSettings();
   el("reset-model").onclick = () => drawSettings(true);
   const formValues = () => Object.fromEntries(Array.from(new FormData(el("model-form")), ([k,v]) => [k,Number(v)]));
-  el("model-form").onsubmit = e => {
+  el("model-form").onsubmit = async e => {
     e.preventDefault();
     const values = formValues();
-    localStorage.setItem(keyFor(candidate.id), JSON.stringify(values));
-    if (candidate.category) localStorage.setItem("studio-drive-cache:" + candidate.id, el("drive-cache").checked ? "1" : "0");
+    if (candidate.category && el("drive-cache").checked) values.drive_cache = 1;
+    try { await saveSettings(candidate.id, values); }
+    catch (err) { el("catalog-status").textContent = err.message; return; }
     if (!overview.active_session) el("sel-gpu").value = el("machine").value;
     el("sel-model").value = candidate.id;
     if (!candidate.category) el("sel-ctx").value = values.context;
@@ -2004,7 +2167,10 @@
           <div><strong>Lido em</strong><br>${st.sampled_at_utc ? new Date(st.sampled_at_utc).toLocaleString("pt-BR") : "—"}</div>
         </div>
         <div class="hour-chart" aria-label="Consumo por hora nas últimas 48 horas">${bars || "<em>Sem uso registrado nas últimas 48 horas.</em>"}</div>
-        <p class="small-note">${escapeHtml(st.plan_note)} O gráfico mostra o que o Studio registrou; uso pelo site do Colab aparece como queda de saldo.</p>`;
+        <p class="small-note">${escapeHtml(st.plan_note)} O gráfico mostra o consumo registrado pelo Studio.</p>
+        ${(st.hourly || []).filter(h => Number(h.unattributed_ccu) > 0).map(h =>
+          `<p class="small-note">O saldo caiu ${fmtCcu(h.unattributed_ccu)} CCUs entre leituras sem sessão identificada. Essa diferença ficou fora do consumo do projeto. O Google não informou a causa.</p>`
+        ).join("")}`;
     } catch (err) { box.textContent = err.message; }
   }
   async function checkColabAccount() {
@@ -2208,7 +2374,8 @@
       el("btn-google-login").disabled = !g.configured || !el("google-code").classList.contains("hidden");
       el("btn-google-logout").classList.toggle("hidden", !g.signed_in);
       el("sync-enabled").checked = !!st.enabled;
-      el("sync-enabled").disabled = !g.signed_in;
+      el("sync-enabled").disabled = el("sync-mirror").disabled = !g.signed_in;
+      el("sync-mirror").checked = !!st.mirror_chats;
       if (st.phone?.last_error) {
         el("sync-badge").textContent = st.running ? "Sem conexão" : "Pausado";
         el("sync-phone").textContent = st.phone.last_error;
@@ -2250,12 +2417,17 @@
     catch (err) { e.target.checked = !e.target.checked; notify(err.message, true); }
     drawSync();
   };
+  el("sync-mirror").onchange = async e => {
+    try { await api("/api/sync/mirror", "POST", { enabled: e.target.checked }); }
+    catch (err) { e.target.checked = !e.target.checked; notify(err.message, true); }
+  };
   setInterval(() => { if (!document.hidden) drawSync(); }, 20000);
 
   // Inicialização
   (async () => {
     await loadOverview().catch(report);
     checkColabAccount();
+    await migrateSettings();
     restoreContext();
     const compact = matchMedia("(max-width: 1150px)");
     const collapse = () => {

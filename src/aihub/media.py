@@ -11,7 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 from aihub import content_guard, hf_access
-from aihub.storage import utc_now
+from aihub.progress import StageTracker, expected_seconds, remember_seconds
+from aihub.storage import to_utc_iso, utc_now
 
 ERRORS = {
     "drive_mount": "O Colab não montou o Drive. Confirme o acesso na conta do Colab antes de clicar em Já autorizei.",
@@ -90,6 +91,12 @@ def validate_reference(model, encoded, mode, params):
     strength = REFERENCE_MODES[mode] if ref.get("strength") else None
     if strength is not None and params["steps"] * strength < 1:
         raise ValueError("Aumente os passos para usar a imagem de referência.")
+    image_type(encoded)
+    return strength
+
+
+def image_type(encoded):
+    """Confere tamanho e assinatura de um PNG, JPEG ou WebP em base64. Devolve o tipo MIME."""
     try:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
@@ -99,7 +106,7 @@ def validate_reference(model, encoded, mode, params):
         (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
     ):
         raise ValueError(ERRORS["reference"])
-    return strength
+    return "image/png" if data[0] == 0x89 else "image/jpeg" if data[0] == 0xFF else "image/webp"
 
 
 def invoke(sup, name, model, deadline, **task):
@@ -186,6 +193,8 @@ def _report_progress(sup, model, line):
         return
     data = json.loads(line.partition(":")[2])
     phase = data.get("phase")
+    if phase in ("received", "beat") and hasattr(sup, "note_vm_signal"):
+        sup.note_vm_signal({k: v for k, v in data.items() if k in MACHINE_KEYS and isinstance(v, int)})
     if phase not in PHASES:
         return
     if "total" not in data:
@@ -334,15 +343,28 @@ def _prepare_weights(sup, name, model, deadline, drive_cache):
         raise RuntimeError("O Colab não confirmou a preparação do modelo.")
 
 
+MACHINE_KEYS = ("gpu", "vram_used", "vram_total", "ram_used", "ram_total")
+
+# Etapas informadas pelo worker na VM. O texto diz o que está sendo executado lá.
 GEN_PHASES = {
-    "load": "Carregando os pesos na GPU…",
-    "retry_memory": "Faltou memória: tentando de novo com economia de memória…",
-    "encode": "Montando o vídeo…",
+    "received": "Pedido recebido pela VM. Abrindo o processo de geração",
+    "imports": "Abrindo PyTorch e Diffusers na VM",
+    "load_text": "Carregando o leitor de texto na GPU",
+    "load": "Carregando os pesos do disco da VM",
+    "place": "Distribuindo os pesos entre RAM e GPU",
+    "text": "Lendo a descrição",
+    "reference": "Lendo a imagem de referência",
+    "generate": "Gerando",
+    "decode": "Convertendo o resultado em pixels",
+    "save": "Gravando o PNG na VM",
+    "encode": "Montando o MP4 na VM",
 }
 
 
-def generation_reporter(progress, label):
-    """Converte STUDIO_PROGRESS da geração em etapa e porcentagem no chat."""
+def generation_reporter(progress, label, tracker=None):
+    """Converte STUDIO_PROGRESS da geração em etapa, porcentagem medida e tempo restante no chat."""
+    track = tracker or StageTracker(progress)
+
     def on_line(line):
         if not line.startswith("STUDIO_PROGRESS:"):
             return
@@ -351,13 +373,31 @@ def generation_reporter(progress, label):
         except ValueError:
             return
         phase = data.get("phase")
-        if phase == "generate" and isinstance(data.get("step"), int) and isinstance(data.get("total"), int) and data["total"] > 0:
-            pct = max(0, min(100, round(100 * data["step"] / data["total"])))
-            progress.update(detail=f"{label} · passo {data['step']} de {data['total']} ({pct}%)", percent=pct,
-                            step=data["step"], max_steps=data["total"])
-        elif phase in GEN_PHASES:
-            progress.update(detail=GEN_PHASES[phase])
+        if phase == "beat":
+            track.signal({k: v for k, v in data.items() if k in MACHINE_KEYS and isinstance(v, int)})
+            return
+        track.signal()
+        if phase == "retry_memory":
+            track.stage("retry", "Faltou memória: tentando de novo com economia de memória", step=0)
+            return
+        if phase not in GEN_PHASES:
+            return
+        step, total, done = data.get("step"), data.get("total"), data.get("done")
+        text = label if phase == "generate" else GEN_PHASES[phase]
+        track.stage(phase, GEN_PHASES[phase], text + "…")
+        if phase == "generate" and isinstance(step, int) and isinstance(total, int) and total > 0:
+            track.measured(step, total, f"{label} · passo {step} de {total} ({int(100 * step / total)}%)",
+                           steps=True, step=step, max_steps=total)
+        elif phase == "load" and isinstance(done, int) and isinstance(total, int) and total > 0:
+            part = str(data.get("part") or "")
+            name = f" · {part}" if re.fullmatch(r"[a-z0-9_]{1,40}", part) else ""
+            track.measured(done, total, f"{text}{name} · {_fmt_bytes(done)} de {_fmt_bytes(total)}")
     return on_line
+
+
+def _work(params, reference):
+    return {"steps": params.get("steps", 1), "reference": bool(reference),
+            "pixels": params.get("width", 1) * params.get("height", 1) * params.get("frames", 1)}
 
 
 def generate(sup, snap, prompt, params, progress, reference=None):
@@ -365,7 +405,9 @@ def generate(sup, snap, prompt, params, progress, reference=None):
     model = sup.media[snap.allowed_model]
     video = model["category"] == "Vídeo"
     filename = "studio-" + uuid.uuid4().hex + (".mp4" if video else ".png")
+    track = StageTracker(progress)
     while not sup._inference_lock.acquire(timeout=.25):
+        track.stage("queue", "Na fila: a GPU está atendendo outro pedido")
         if progress["cancelled"]:
             return
     sup._active_inferences += 1
@@ -376,7 +418,13 @@ def generate(sup, snap, prompt, params, progress, reference=None):
         if progress["cancelled"]:
             return
         label = f"Gerando {model['category'].lower()} com {model['name']}"
-        progress.update(step=0, max_steps=params.get("steps", 1), detail=label + "…")
+        # Chats privados não deixam registro, nem de tempo.
+        history = getattr(progress, "storage", None)
+        gpu, work = sess.get("detected_gpu") or sess.get("requested_gpu") or "", _work(params, reference)
+        if history is not None:
+            track.expected = expected_seconds(history, model["id"], gpu, work)
+        track.stage("send", "Enviando o pedido ao Colab", step=0, max_steps=params.get("steps", 1))
+        track.signal()
         try:
             result = None
             # Uma nova tentativa automática quando a falha é passageira (rede, processo encerrado).
@@ -385,19 +433,21 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                     result = invoke(sup, name, model, sess["lease_expires_at_utc"],
                                     prompt=prompt, params=params, filename=filename, reference=reference,
                                     strength=params.get("strength"), reference_mode=params.get("reference_mode"),
-                                    on_progress=generation_reporter(progress, label))
+                                    on_progress=generation_reporter(progress, label, track))
                     break
                 except RuntimeError as exc:
                     transient = str(exc).startswith((ERRORS["network"], ERRORS["worker"], "O Colab não concluiu"))
                     if attempt or not transient or progress["cancelled"]:
                         raise
-                    progress.update(detail="A geração caiu no meio. Tentando de novo…",
-                                    attempts=progress.get("attempts", 1)+1, percent=0, step=0)
+                    track.stage("retry", "A geração caiu no meio. Enviando de novo", step=0,
+                                attempts=progress.get("attempts", 1)+1)
             if progress["cancelled"]:
                 return
             if result.get("degraded"):
                 progress["degraded"] = [str(x)[:40] for x in result["degraded"]][:3]
-            progress.update(detail="Recebendo o resultado do Colab…")
+            size = result.get("bytes")
+            track.stage("download", "Trazendo o arquivo para o PC",
+                        "Trazendo o arquivo para o PC" + (f" · {_fmt_bytes(size)}" if isinstance(size, int) else "") + "…")
             data = None
             for attempt in range(3):
                 try:
@@ -408,6 +458,12 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                         raise
                     import time
                     time.sleep(3 * (attempt + 1))
+            seconds = track.finish()
+            if data and history is not None and not result.get("degraded") and "retry" not in seconds:
+                try:
+                    remember_seconds(history, model["id"], gpu, work, seconds, to_utc_iso())
+                except Exception:
+                    pass  # A estimativa futura nunca derruba um arquivo já pronto.
             return data
         finally:
             try:

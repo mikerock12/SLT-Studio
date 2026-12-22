@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from aihub.agents.registry import validate_workspace_path
-from aihub import content_guard, media as multimedia
+from aihub import content_guard, media as multimedia, preferences, progress as stages
 from aihub.settings import sanitize_text
 from aihub.storage import SCHEMA_MIGRATIONS, to_utc_iso
 
@@ -19,6 +19,8 @@ class TurnProgress(dict):
     """Persiste as etapas do pedido salvo. O texto parcial fica apenas no PC."""
 
     def update(self, **changes):
+        if self.get("cancelled") and "cancelled" not in changes:
+            changes.pop("detail", None)  # Mantém o aviso de parada até o Colab terminar.
         super().update(**changes)
         if self.storage is None:
             return
@@ -72,17 +74,17 @@ class Conversations:
         with self._lock:
             if not thread_id:
                 thread_id = next((k for k in reversed(self._turns) if k.startswith("thr_")), "")
-            p = dict(self._turns.get(thread_id, {"active": False, "thread_id": thread_id}))
-        started = p.pop("started_at", 0)
-        p["elapsed_seconds"] = round(time.monotonic() - started, 1) if p["active"] and started else 0
-        return p
+            return stages.public(self._turns.get(thread_id, {"active": False, "thread_id": thread_id}))
 
     def cancel_active_chat(self, thread_id):
         with self._lock:
             turn = self._turns.get(thread_id)
             if not turn or not turn["active"]:
                 return {"ok": True, "cancelling": False}
-            turn.update(cancelled=True, detail="Parando após a etapa atual…")
+            # O worker de mídia não aceita interrupção: a VM termina a geração em curso antes de liberar.
+            turn.update(cancelled=True, percent=None, eta_seconds=None,
+                        detail="Parando: o Colab ainda termina a geração atual, que será descartada…"
+                        if turn.get("media") else "Parando após a etapa atual…")
             return {"ok": True, "cancelling": True}
 
     def _idle(self, tid):
@@ -90,7 +92,7 @@ class Conversations:
             raise ValueError("Aguarde ou pare a tarefa deste chat primeiro.")
 
     def _begin(self, thread_id, user_message, workspace_path, allow_protected=False, generation=None, media_request=None,
-               from_drive=False, saved=None):
+               from_drive=False, saved=None, image=None):
         safe_ws = None
         reference = None
         sess, snap = self.supervisor.preflight_inference_guard()
@@ -116,6 +118,12 @@ class Conversations:
                 if strength is not None:
                     generation["strength"] = strength
         else:
+            if image is not None:
+                spec = self.settings.get_model(snap.allowed_model)
+                if snap.backend == "api" or not spec or not spec.vision:
+                    raise ValueError(f"{snap.allowed_model} lê só texto. Para enviar imagens, ative um modelo com o ícone de olho.")
+                multimedia.image_type(image)
+                reference = image
             if not workspace_path:
                 raise ValueError("Escolha uma pasta para o chat de código.")
             safe_ws = validate_workspace_path(Path(workspace_path), settings=self.settings, allow_protected=allow_protected)
@@ -132,22 +140,24 @@ class Conversations:
                                       (mid, saved["attempts"])).rowcount:
                         raise ValueError("O pedido já foi retomado ou concluído.")
                 else:
-                    mid = db.execute("INSERT INTO studio_messages(thread_id,role,content,created_at_utc) VALUES (?, 'user', ?, ?)",
-                                     (thread_id, user_message, now)).lastrowid
+                    # O histórico registra que havia uma imagem. Os pixels ficam só na fila, até o pedido terminar.
+                    mid = db.execute("""INSERT INTO studio_messages(thread_id,role,content,metrics_json,created_at_utc)
+                                        VALUES (?, 'user', ?, ?, ?)""",
+                                     (thread_id, user_message, json.dumps({"attachment": "image"} if reference else {}), now)).lastrowid
                     if not thread_id.startswith("tmp_"):
                         db.execute("""INSERT INTO studio_queue
                             (message_id,thread_id,model,backend,workspace,params,reference,media,attempts)
                             VALUES (?,?,?,?,?,?,?,?,1)""",
                             (mid, thread_id, snap.allowed_model, snap.backend, row[0],
                              json.dumps(generation or {}), reference, int(bool(item))))
-                title = re.sub(r"\s+", " ", user_message).strip()[:56] or "Conversa"
+                title = re.sub(r"\s+", " ", user_message.split("\n\nArquivo anexado · ")[0]).strip()[:56] or "Conversa"
                 db.execute("""UPDATE studio_threads SET updated_at_utc=?, title=CASE WHEN
                     (SELECT count(*) FROM studio_messages WHERE thread_id=?)=1 THEN ? ELSE title END WHERE id=?""",
                            (now, thread_id, title, thread_id))
             progress = TurnProgress(active=True, thread_id=thread_id, started_at=time.monotonic(), step=0, max_steps=18,
-                                    request_id=str(mid), media=bool(item), model=snap.allowed_model, percent=0,
+                                    request_id=str(mid), media=bool(item), model=snap.allowed_model, percent=None,
                                     attempts=saved["attempts"]+1 if saved else 1, resumable=False,
-                                    detail="Aguardando inferência…", tools_done=[], partial_note=saved["partial"] if saved else "",
+                                    detail="Preparando o pedido…", stages=[], tools_done=[], partial_note=saved["partial"] if saved else "",
                                     last_error="", cancelled=False)
             progress.storage = None if thread_id.startswith("tmp_") else self.supervisor.storage
             self._turns[thread_id] = progress
@@ -170,7 +180,34 @@ class Conversations:
             params.pop("strength", None)
             media = dict(model_id=saved["model"], params=params, reference=saved["reference"], reference_mode=mode)
         return await self.start_chat_turn_async(thread_id=thread_id, user_message=saved["content"],
-            workspace_path=saved["workspace"], generation=params, media_request=media, saved=saved, from_drive=from_drive)
+            workspace_path=saved["workspace"], generation=params, media_request=media, saved=saved, from_drive=from_drive,
+            image=None if saved["media"] else saved["reference"])
+
+    async def send_message(self, thread_id, message, *, image=None, image_mode="preserve", allow_protected=False,
+                           from_drive=False):
+        """Pedido vindo do celular: usa o modelo ativo, os ajustes salvos no PC e a pasta do próprio chat."""
+        _, snap = self.supervisor.preflight_inference_guard()
+        item = self.supervisor.media.get(snap.allowed_model)
+        saved = preferences.generation_values(self.settings, snap.allowed_model, media=bool(item))
+        media = None
+        if item:
+            media = {"model_id": item["id"], "params": saved}
+            if image:
+                media.update(reference=image, reference_mode=image_mode)
+        return await self.start_chat_turn_async(
+            thread_id=thread_id, user_message=message, generation={} if item else saved, media_request=media,
+            workspace_path=self.get_thread_detail(thread_id)["thread"].get("workspace_path") or "",
+            allow_protected=allow_protected, from_drive=from_drive, image=None if item else image)
+
+    def rename_thread(self, thread_id, title):
+        title = re.sub(r"\s+", " ", title or "").strip()[:100]
+        if not title:
+            raise ValueError("Escreva um nome para a conversa.")
+        with self._lock, self._db(thread_id) as db:
+            if not db.execute("UPDATE studio_threads SET title=?,updated_at_utc=? WHERE id=?",
+                              (title, to_utc_iso(), thread_id)).rowcount:
+                raise ValueError("Conversa indisponível.")
+        return {"id": thread_id, "title": title}
 
     @staticmethod
     def _complete(db, progress):
@@ -226,11 +263,12 @@ class Conversations:
                 rows.extend(dict(r) for r in self._memory.execute(
                     "SELECT * FROM studio_threads WHERE id GLOB ?", (f"tmp_{owner}_*",)))
             for row in rows:
-                p = self._turns.get(row["id"], {})
+                p = stages.public(self._turns.get(row["id"], {}))
                 row["active"] = p.get("active", False)
                 if row["active"] or p.get("resumable"):
                     row["job"] = {key: p.get(key) for key in ("request_id", "percent", "step", "max_steps",
-                                  "attempts", "detail", "resumable", "model")}
+                                  "attempts", "detail", "resumable", "model", "media", "phase_label",
+                                  "eta_seconds", "eta_scope", "elapsed_seconds")}
             return sorted(rows, key=lambda r: r["updated_at_utc"], reverse=True)
 
     def create_thread(self, workspace_path, title="Nova Conversa", *, parent_id=None, owner=""):

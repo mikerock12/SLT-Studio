@@ -77,6 +77,7 @@ class HubSupervisor:
         self._drive_choice = "skip"
         self._cancel_requested = threading.Event()
         self._conn_started_monotonic: float | None = None
+        self._vm_signal_monotonic: float | None = None
         self._conn_progress: dict[str, Any] = self._build_idle_progress()
 
     @property
@@ -201,6 +202,19 @@ class HubSupervisor:
             snap["steps"] = [dict(s) for s in (self._conn_progress.get("steps") or [])]
             if self._conn_started_monotonic is not None and snap["state"] in ("connecting", "switching_model"):
                 snap["elapsed_seconds"] = int(max(0.0, time.monotonic() - self._conn_started_monotonic))
+                if self._vm_signal_monotonic is not None:
+                    snap["signal_age_seconds"] = int(time.monotonic() - self._vm_signal_monotonic)
+        # Uma recusa antiga deixa de representar o orçamento após reconciliação
+        # ou quando o gasto sai da janela móvel. Preserve outros erros.
+        result = snap.get("last_result") or {}
+        reasons = result.get("reasons") or []
+        if (snap["state"] == "failed" and snap["stage"] == "preflight"
+                and result.get("blocked_by_budget") and len(reasons) == 1
+                and reasons[0].startswith("Teto mensal do projeto atingido")
+                and self.storage.get_cycle_consumed_ccu(account_ref=self.account_ref)
+                < self.settings.budget.monthly_cap_ccu):
+            snap = self._build_idle_progress()
+
         # Sincroniza com SQLite caso já exista uma sessão ativa real
         if snap["state"] == "idle":
             active = [s for s in self.storage.get_active_managed_sessions() if s.get("status") == "active"]
@@ -221,6 +235,21 @@ class HubSupervisor:
                     }
                 )
         return sanitize_obj(snap)
+
+    def note_vm_signal(self, machine: dict[str, int] | None = None) -> None:
+        """A VM respondeu agora durante a preparação. `machine` traz o uso real de GPU e RAM."""
+        with self._progress_lock:
+            self._vm_signal_monotonic = time.monotonic()
+            if machine:
+                self._conn_progress["machine"] = machine
+
+    def begin_switch(self, model_id: str) -> None:
+        with self._progress_lock:
+            self._conn_started_monotonic = time.monotonic()
+            self._vm_signal_monotonic = None
+        self._update_progress(state="switching_model", stage="pulling_model", percent=10.0,
+                              detail=f"Iniciando a troca para {model_id}…", eta_seconds=None,
+                              bytes_done=0, bytes_total=0, extra={"model_id": model_id, "machine": None})
 
     def confirm_drive(self, attempt: str) -> bool:
         with self._progress_lock:
@@ -316,13 +345,14 @@ class HubSupervisor:
             chosen_model = model_id or "qwen3.5:9b"
             self._cancel_requested.clear()
             self._conn_started_monotonic = time.monotonic()
+            self._vm_signal_monotonic = None
             self._conn_progress = {
                 **self._build_idle_progress(),
                 "state": "connecting",
                 "stage": "preflight",
                 "percent": 3.0,
                 "detail": "Consultando saldo oficial de CCUs e validando orçamento...",
-                "eta_seconds": 95,
+                "eta_seconds": None,
                 "requested_gpu": chosen_gpu,
                 "model_id": chosen_model,
                 "steps": self._make_steps_template(chosen_gpu, chosen_model),
@@ -445,6 +475,24 @@ class HubSupervisor:
         )
         ext_count = max(0, total_assign - managed_remote_count)
 
+        # O saldo pertence à conta inteira. Após uma lacuna maior que uma
+        # sessão, duas leituras ociosas não demonstram uso pelo projeto.
+        # Mantenha o saldo oficial e a diferença na auditoria, sem presumir
+        # expiração nem dispensar a reserva ou os limites das sessões.
+        if (prev and prev_dt and self.account_ref and prev["account_ref"] == self.account_ref
+                and prev["source"] == parsed.source == "colab_cli"
+                and now_dt - prev_dt > timedelta(minutes=self.settings.budget.session_max_minutes)
+                and integ.delta_balance_ccu is not None and integ.delta_balance_ccu > 0
+                and not session_name and not prev["session_name"] and not managed_active
+                and ok_sess and not remote_sessions and parsed.active_assignments == 0
+                and prev["active_assignments"] == prev["managed_sessions_count"] == prev["external_sessions_count"] == 0
+                and parsed.rate_ccu_per_hour == 0 and prev["rate_ccu_per_hour"] is not None
+                and Decimal(prev["rate_ccu_per_hour"]) == 0
+                and not self.colab.list_unresolved_leases()
+                and not self.storage.has_colab_activity_since(prev)):
+            integ.metric_kind = "unattributed"
+            integ.delta_balance_ccu = None
+
         self.storage.record_usage_sample(
             account_ref=self.account_ref,
             source="colab_cli",
@@ -487,6 +535,7 @@ class HubSupervisor:
             "managed_sessions_count": managed_remote_count,
             "external_sessions_count": ext_count,
             "metric_kind": integ.metric_kind,
+            "unattributed_ccu": str(integ.discrepancy_ccu) if integ.metric_kind == "unattributed" else None,
             "delta_balance_ccu": str(integ.delta_balance_ccu) if integ.delta_balance_ccu is not None else None,
             "estimated_interval_ccu": str(integ.estimated_interval_ccu),
             "remote_sessions": [rs.__dict__ for rs in remote_sessions] if ok_sess else [],
@@ -856,23 +905,20 @@ class HubSupervisor:
             stage="allocating_vm",
             percent=14.0,
             detail=f"Solicitando máquina remota {chosen_gpu}" + (" (High-RAM)" if high_mem else "") + " ao Google Colab...",
-            eta_seconds=75,
+            eta_seconds=None,
             active_step_id="allocating_vm",
             extra={"session_name": session_name},
         )
 
-        # Heartbeat visual durante `colab new` para manter porcentagem e ETA vivos
+        # O Colab não informa o andamento da alocação: mostre só o tempo real de espera.
         stop_alloc_hb = threading.Event()
 
         def _alloc_hb() -> None:
             t_a0 = time.monotonic()
             while not stop_alloc_hb.wait(1.2):
                 el = time.monotonic() - t_a0
-                pct = min(25.0, 14.0 + (el / 30.0) * 11.0)
                 self._update_progress(
-                    percent=pct,
-                    detail=f"Aguardando alocação da GPU {chosen_gpu} no servidor do Google Colab ({int(el)}s)...",
-                    eta_seconds=max(40, int(85 - el)),
+                    detail=f"Aguardando o Google Colab entregar a GPU {chosen_gpu} há {int(el)} s. O Colab não informa previsão.",
                 )
 
         alloc_thr = threading.Thread(target=_alloc_hb, daemon=True)
@@ -941,7 +987,7 @@ class HubSupervisor:
                 stage="probing_hardware",
                 percent=27.0,
                 detail=f"Máquina '{session_name}' alocada! Inspecionando placa de vídeo, VRAM e disco...",
-                eta_seconds=55,
+                eta_seconds=None,
                 active_step_id="probing_hardware",
             )
             probe_script = self.settings.root_dir / "colab" / "probe.py"
@@ -1034,6 +1080,7 @@ class HubSupervisor:
                     )
 
                     def _on_vm_progress(pdoc: dict[str, Any]) -> None:
+                        self.note_vm_signal()
                         st_id = str(pdoc.get("stage") or "pulling_model")
                         self._update_progress(
                             stage=st_id,
@@ -1092,7 +1139,7 @@ class HubSupervisor:
                     stage="warming_vram",
                     percent=98.0,
                     detail="Estabelecendo túnel SSH loopback autenticado entre seu PC e a GPU Colab...",
-                    eta_seconds=4,
+                    eta_seconds=None,
                     active_step_id="warming_vram",
                 )
                 pref_tr = self.settings.colab.preferred_transport

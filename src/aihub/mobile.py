@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import socket
 import threading
@@ -25,10 +26,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from aihub import preferences
 from aihub.settings import sanitize_obj, sanitize_text
 from aihub.storage import apply_local_user_acl, to_utc_iso
 
@@ -87,6 +90,7 @@ class MobileGateway:
         self.host: str | None = None
         self.port = DEFAULT_PORT
         self.plans: dict[str, tuple[float, dict[str, Any]]] = {}
+        self.panel = None  # app do painel, usado pelas rotas liberadas em PANEL_ROUTES
 
     # --- arquivos locais ------------------------------------------------------------
     def _path(self, name: str) -> Path:
@@ -237,6 +241,72 @@ class MobileGateway:
             return None
         return item[1]
 
+    # --- sessão e catálogo, iguais na rede local e pela conta Google ------------------
+    def connection(self) -> dict[str, Any]:
+        progress = self.sup.get_connection_progress()
+        return sanitize_obj({k: progress.get(k) for k in (
+            "state", "stage", "percent", "detail", "eta_seconds", "bytes_done", "bytes_total", "speed_mbps",
+            "download_phase", "model_id", "requested_gpu", "detected_gpu", "elapsed_seconds", "signal_age_seconds",
+            "machine", "steps", "drive_pending", "drive_failed", "drive_link_ready")})
+
+    def catalog(self) -> list[dict[str, Any]]:
+        # Modelos uncensored só aparecem depois da confirmação de maioridade feita no PC.
+        adult_ok = self.sup.adult_visible()
+        common = ("id", "min_free_vram_gib", "download_size_gb", "license", "quantization", "note", "adult")
+        media, chat = [], []
+        for m in self.sup.media.values():
+            if m.get("adult") and not adult_ok:
+                continue
+            ref = {} if m.get("adult") else m.get("reference") or {}
+            media.append({**{k: m.get(k) for k in common}, "category": m["category"], "gated": bool(m.get("gated")),
+                          "name": m["name"] + (" · uncensored" if m.get("adult") else ""), "defaults": m["defaults"],
+                          "reference": bool(ref), "first_frame": bool(ref.get("first_frame"))})
+        for m in self.settings.models:
+            if m.adult and not adult_ok:
+                continue
+            chat.append({**{k: getattr(m, k) for k in common}, "category": "Chat", "vision": m.vision,
+                         "name": (m.display_name or m.id) + (" · uncensored" if m.adult else ""),
+                         "defaults": {"temperature": 0.1, "top_p": 0.95, "max_tokens": 4096, "context": 16384}})
+        return media + chat
+
+    def plan(self, gpu: str, model_id: str, minutes: int = 60, high_mem: bool = False) -> dict[str, Any]:
+        """Simula o custo e devolve um plano de uso único, que a pessoa precisa confirmar."""
+        result = sanitize_obj(self.sup.plan_session(gpu=gpu, model_id=model_id, duration_minutes=minutes))
+        result["plan_id"] = self.remember_plan({"gpu": gpu, "model_id": model_id, "high_mem": high_mem,
+                                                "viable": result.get("viable")})
+        return result
+
+    def start_planned(self, plan_id: str, *, confirmed: bool, origin: str = "pelo celular") -> dict[str, Any]:
+        plan = self.take_plan(plan_id)
+        if not confirmed or not plan:
+            raise ValueError("Simule o custo e confirme no celular antes de alocar a GPU.")
+        if not plan["viable"]:
+            raise ValueError("O plano não cabe no orçamento ou na GPU escolhida.")
+        saved = preferences.load(self.settings)["models"].get(plan["model_id"]) or {}
+        extra = {"custom_context_length": int(saved["context"])} if saved.get("context") else {}
+        res = self.sup.start_session_async(gpu=plan["gpu"], model_id=plan["model_id"], high_mem=plan["high_mem"],
+                                           drive_cache=bool(saved.get("drive_cache")), **extra)
+        self.sup.storage.log_event("INFO", "mobile", f"Sessão {plan['gpu']} solicitada {origin}.")
+        return res
+
+    def switch_model(self, model_id: str) -> dict[str, Any]:
+        sup = self.sup
+        if sup.get_connection_progress()["state"] in ("connecting", "switching_model"):
+            return {"ok": False, "error": "Já existe uma conexão em andamento."}
+        saved = preferences.load(self.settings)["models"].get(model_id) or {}
+        sup.begin_switch(model_id)
+
+        def worker():
+            try:
+                self.studio.switch_remote_model(model_id, int(saved.get("context") or 16384), bool(saved.get("drive_cache")))
+                sup._update_progress(state="connected", stage="ready", percent=100.0,
+                                     detail=f"Modelo {model_id} pronto.", eta_seconds=0)
+            except Exception as exc:
+                sup._update_progress(state="failed", detail=sanitize_text(str(exc)), eta_seconds=0)
+
+        threading.Thread(target=worker, name="aihub-mobile-switch", daemon=True).start()
+        return {"ok": True}
+
     # --- servidor ---------------------------------------------------------------------
     def config(self) -> dict[str, Any]:
         return self._read("config.json", {"enabled": False, "port": DEFAULT_PORT})
@@ -295,6 +365,26 @@ class MobileGateway:
         return self.status()
 
 
+# --- Painel espelhado ---------------------------------------------------------------------
+# O celular pareado usa as mesmas rotas do painel, mas só as desta lista. Ficam de fora:
+# leitura e gravação livre de arquivos, chaves e tokens, cadastro 18+, contas Google,
+# pareamento, instalação de programas, atualização do Studio e início de GPU sem simulação.
+PANEL_ROUTES = {
+    "GET": (r"session/progress", r"studio/threads", r"studio/threads/\w+", r"studio/chat-progress", r"studio/projects",
+            r"engines", r"engines/provider-models", r"preferences", r"memory/status", r"hf/status", r"sync/status",
+            r"colab/account/stats", r"integrations/status"),
+    "POST": (r"usage/manual", r"session/drive-(confirm|link|decision)", r"studio/threads", r"studio/threads/\w+/(rename|save)",
+             r"studio/chat-(cancel|resume)", r"studio/actions/[\w-]+/resolve", r"studio/remote/telemetry",
+             r"engines/select", r"preferences/models", r"memory/enable", r"sync/(enable|mirror)"),
+    "PATCH": (r"studio/threads/\w+",),
+    "DELETE": (r"studio/threads/\w+",),
+}
+
+
+def panel_allowed(method: str, path: str) -> bool:
+    return any(re.fullmatch(rule, path, re.ASCII) for rule in PANEL_ROUTES.get(method, ()))
+
+
 # --- API móvel ----------------------------------------------------------------------------
 
 class PairRequest(BaseModel):
@@ -321,11 +411,15 @@ class MobileSwitchRequest(BaseModel):
 class MobileThreadRequest(BaseModel):
     title: str = Field(default="Criado no celular", max_length=80)
     private: bool = False
+    workspace: str = Field(default="", max_length=400)
+    parent_id: str | None = Field(default=None, max_length=64)
 
 
 class MobileChatRequest(BaseModel):
     thread_id: str
-    message: str = Field(min_length=1, max_length=4000)
+    # Mídia continua limitada a 4.000 caracteres; no chat cabe também um arquivo de texto de 32 KiB.
+    message: str = Field(min_length=1, max_length=40_000)
+    allow_protected: bool = False
     reference: str | None = Field(default=None, max_length=2_800_000)
     reference_mode: Literal["preserve", "reinterpret"] = "preserve"
 
@@ -354,7 +448,8 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
     @app.get("/m/hello")
     async def hello():
         # api 2: lista de chats com privados por aparelho (Studio 1.3.1).
-        return {"app": "SLT AI Hub Studio", "api": 2, "pairing_open": gw.pairing_open()}
+        # api 3: painel espelhado, andamento detalhado e exclusão de chats (Studio 1.5.0).
+        return {"app": "SLT AI Hub Studio", "api": 3, "pairing_open": gw.pairing_open()}
 
     @app.post("/m/pair")
     async def pair(req: PairRequest):
@@ -369,17 +464,14 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
         active = [s for s in sup.storage.get_active_managed_sessions() if s.get("status") == "active"]
         session = active[0] if active else None
         keep = ("observed_balance_ccu", "observed_rate_ccu_per_hour", "freshness", "sampled_at_local",
-                "usable_balance_ccu", "reserve_ccu", "source")
-        progress = sup.get_connection_progress()
-        prog_keys = ("state", "stage", "percent", "detail", "eta_seconds", "bytes_done", "bytes_total",
-                     "speed_mbps", "download_phase", "model_id", "requested_gpu", "detected_gpu",
-                     "elapsed_seconds", "drive_pending")
+                "usable_balance_ccu", "reserve_ccu", "source", "cycle_consumed_ccu", "monthly_cap_ccu")
         return sanitize_obj({
             "budget": {k: budget.get(k) for k in keep},
             "session": {**{k: session.get(k) for k in ("session_name", "model_id", "status",
-                                                        "lease_expires_at_utc", "started_at_utc")},
+                                                        "lease_expires_at_utc", "started_at_utc", "transport",
+                                                        "vram_total_mib", "vram_free_mib")},
                         "gpu": session.get("detected_gpu") or session.get("requested_gpu") or "GPU"} if session else None,
-            "progress": {k: progress.get(k) for k in prog_keys},
+            "progress": gw.connection(),
         })
 
     @app.post("/m/usage/refresh")
@@ -389,58 +481,25 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
 
     @app.get("/m/models")
     async def models():
-        # Modelos uncensored só aparecem depois da confirmação de maioridade feita no PC.
-        adult_ok = sup.adult_visible()
-        chat = [{"id": m.id, "name": (m.display_name or m.id) + (" · uncensored" if m.adult else ""), "category": "Chat",
-                 "min_free_vram_gib": m.min_free_vram_gib, "adult": m.adult}
-                for m in cfg.models if adult_ok or not m.adult]
-        media = [{"id": m["id"], "name": m["name"] + (" · uncensored" if m.get("adult") else ""), "category": m["category"],
-                  "min_free_vram_gib": m["min_free_vram_gib"], "gated": bool(m.get("gated")),
-                  "license": m.get("license", ""), "adult": bool(m.get("adult")),
-                  "reference": bool(m.get("reference")) and not m.get("adult"),
-                  "first_frame": bool((m.get("reference") or {}).get("first_frame"))}
-                 for m in sup.media.values() if adult_ok or not m.get("adult")]
-        return {"models": media + chat, "gpus": ["T4", "L4", "A100", "H100"]}
+        return {"models": gw.catalog(), "gpus": ["T4", "L4", "G4", "A100", "H100"],
+                "settings": preferences.load(cfg)["models"]}
 
     @app.post("/m/session/plan")
     async def plan(req: MobilePlanRequest):
-        result = await asyncio.to_thread(sup.plan_session, gpu=req.gpu, model_id=req.model_id,
-                                         duration_minutes=req.duration_minutes)
-        result = sanitize_obj(result)
-        result["plan_id"] = gw.remember_plan({"gpu": req.gpu, "model_id": req.model_id,
-                                              "high_mem": req.high_mem, "viable": result.get("viable")})
-        return result
+        return await asyncio.to_thread(gw.plan, req.gpu, req.model_id, req.duration_minutes, req.high_mem)
 
     @app.post("/m/session/start")
     async def start(req: MobileStartRequest):
-        plan = gw.take_plan(req.plan_id)
-        if not req.confirmed or not plan:
-            raise HTTPException(400, "Simule o custo e confirme no celular antes de alocar a GPU.")
-        if not plan["viable"]:
-            raise HTTPException(400, "O plano não cabe no orçamento ou na GPU escolhida.")
-        res = sup.start_session_async(gpu=plan["gpu"], model_id=plan["model_id"], high_mem=plan["high_mem"],
-                                      drive_cache=False)
-        sup.storage.log_event("INFO", "mobile", f"Sessão {plan['gpu']} solicitada pelo celular.")
+        try:
+            res = gw.start_planned(req.plan_id, confirmed=req.confirmed)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
         return JSONResponse(status_code=202 if res.get("ok") else 409, content=sanitize_obj(res))
 
     @app.post("/m/session/switch")
     async def switch(req: MobileSwitchRequest):
-        if sup.get_connection_progress()["state"] in ("connecting", "switching_model"):
-            raise HTTPException(409, "Já existe uma conexão em andamento.")
-        sup._update_progress(state="switching_model", stage="pulling_model", percent=10.0,
-                             detail=f"Iniciando troca para {req.model_id}…", eta_seconds=None,
-                             extra={"model_id": req.model_id})
-
-        def worker():
-            try:
-                studio.switch_remote_model(req.model_id, 16384, False)
-                sup._update_progress(state="connected", stage="ready", percent=100.0,
-                                     detail=f"Modelo {req.model_id} pronto.", eta_seconds=0)
-            except Exception as exc:
-                sup._update_progress(state="failed", detail=sanitize_text(str(exc)), eta_seconds=0)
-
-        threading.Thread(target=worker, name="aihub-mobile-switch", daemon=True).start()
-        return JSONResponse(status_code=202, content={"ok": True})
+        res = gw.switch_model(req.model_id)
+        return JSONResponse(status_code=202 if res["ok"] else 409, content=res)
 
     @app.post("/m/session/cancel")
     async def cancel():
@@ -470,13 +529,17 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
                 continue
             items.append({"id": tid, "title": t.get("title") or "Conversa", "private": tid.startswith("tmp_"),
                           "updated_at_utc": t.get("updated_at_utc"), "active": bool(t.get("active")),
-                          "workspace": bool(t.get("workspace_path"))})
+                          "workspace": bool(t.get("workspace_path")), "parent_id": t.get("parent_id"),
+                          "project": re.split(r"[\\/]", t.get("workspace_path") or "")[-1], "job": t.get("job")})
         return {"threads": sanitize_obj(items[:80])}
 
     @app.post("/m/threads")
     async def new_thread(req: MobileThreadRequest, request: Request):
         try:
-            t = studio.create_thread("", req.title, owner=owner(request) if req.private else "")
+            if req.parent_id:
+                _thread(request, req.parent_id)
+            t = studio.create_thread(req.workspace, req.title, parent_id=req.parent_id,
+                                     owner=owner(request) if req.private else "")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         return {**t, "private": req.private}
@@ -491,10 +554,11 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
 
     @app.delete("/m/threads/{thread_id}")
     async def discard(thread_id: str, request: Request):
-        if not thread_id.startswith("tmp_"):
-            raise HTTPException(403, "Pelo celular só é possível descartar chats privados.")
         _thread(request, thread_id)
-        studio.delete_thread(thread_id, closing=True)
+        try:
+            studio.delete_thread(thread_id, closing=thread_id.startswith("tmp_"))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
         return {"ok": True}
 
     @app.post("/m/private/close")
@@ -521,6 +585,12 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
         messages = [{"id": m.get("id"), "role": m.get("role"), "content": m.get("content", ""),
                      "media": (m.get("metrics") or {}).get("media"),
                      "error": bool((m.get("metrics") or {}).get("media_error")),
+                     "attachment": (m.get("metrics") or {}).get("attachment"),
+                     "reasoning": m.get("reasoning") or "", "model_id": m.get("model_id"),
+                     "tools": [e.get("label", "") for e in m.get("tool_events") or []],
+                     "actions": m.get("actions") or [],
+                     "metrics": {k: (m.get("metrics") or {}).get(k)
+                                 for k in ("tokens_per_second", "wall_seconds", "estimated_ccu")},
                      "created_at_utc": m.get("created_at_utc")}
                     for m in detail.get("messages", []) if m.get("role") in ("user", "assistant")]
         info = detail.get("thread") or {}
@@ -529,8 +599,9 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
                                         "private": thread_id.startswith("tmp_"),
                                         "updated_at_utc": info.get("updated_at_utc"),
                                         "active": bool(progress.get("active")),
-                                        "workspace": bool(info.get("workspace_path"))},
-                             "messages": messages[-80:]})
+                                        "workspace": bool(info.get("workspace_path")),
+                                        "workspace_path": info.get("workspace_path") or ""},
+                             "progress": progress, "messages": messages[-80:]})
 
     @app.get("/m/threads/{thread_id}/media/{message_id}")
     def media(thread_id: str, message_id: int, request: Request):
@@ -543,24 +614,14 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
 
     @app.post("/m/chat")
     async def chat(req: MobileChatRequest, request: Request):
-        detail = _thread(request, req.thread_id)
-        workspace = (detail.get("thread") or {}).get("workspace_path") or ""
+        _thread(request, req.thread_id)
         try:
-            _, snap = sup.preflight_inference_guard()
+            sup.preflight_inference_guard()
         except Exception as exc:
             raise HTTPException(409, sanitize_text(str(exc)) or "Conecte uma GPU primeiro.") from None
-        media_item = sup.media.get(snap.allowed_model)
-        media_request = None
-        if media_item:
-            media_request = {"model_id": media_item["id"], "params": {}}
-            if req.reference:
-                media_request.update(reference=req.reference, reference_mode=req.reference_mode)
-        elif req.reference:
-            raise HTTPException(400, "O modelo ativo não aceita imagem.")
         try:
-            res = await studio.start_chat_turn_async(thread_id=req.thread_id, user_message=req.message,
-                                                     generation={}, media_request=media_request,
-                                                     workspace_path=workspace, allow_protected=False)
+            res = await studio.send_message(req.thread_id, req.message, image=req.reference,
+                                            image_mode=req.reference_mode, allow_protected=req.allow_protected)
         except Exception as exc:
             raise HTTPException(400, sanitize_text(str(exc))) from None
         return JSONResponse(status_code=202, content=sanitize_obj(res))
@@ -574,5 +635,25 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
     async def chat_cancel(thread_id: str, request: Request):
         _thread(request, thread_id)
         return studio.cancel_active_chat(thread_id)
+
+    @app.api_route("/m/pc/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+    async def panel(path: str, request: Request):
+        if gw.panel is None or not panel_allowed(request.method, path):
+            raise HTTPException(404, "Recurso disponível só no PC.")
+        body = await request.body()
+        if len(body) > 64 * 1024:
+            raise HTTPException(413, "Pedido grande demais.")
+        me = owner(request)
+
+        async def inside(scope, receive, send):
+            await gw.panel({**scope, "slt_mobile_owner": me}, receive, send)
+
+        # Chamada dentro do processo: nada passa pela rede e o token do celular não chega ao painel.
+        state = gw.panel.state
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=inside), base_url="http://127.0.0.1") as client:
+            res = await client.request(request.method, "/api/" + path, params=request.query_params, content=body or None,
+                                       cookies={"aihub_session": state.session_secret}, timeout=120,
+                                       headers={"X-CSRF-Token": state.csrf_token, "Content-Type": "application/json"})
+        return Response(res.content, status_code=res.status_code, media_type="application/json")
 
     return app

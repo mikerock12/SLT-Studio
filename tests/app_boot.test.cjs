@@ -40,5 +40,6 @@ test("app.js do painel carrega sem erro síncrono", () => {
   sandbox.self = sandbox;
   const catalog = path.join(__dirname, "..", "src", "aihub", "web", "catalog.js");
   vm.runInNewContext(fs.readFileSync(catalog, "utf8"), sandbox, {filename: "catalog.js"});
+  vm.runInNewContext(fs.readFileSync(catalog.replace("catalog.js", "shared.js"), "utf8"), sandbox, {filename: "shared.js"});
   assert.doesNotThrow(() => vm.runInNewContext(code, sandbox, {filename: "app.js"}));
 });
