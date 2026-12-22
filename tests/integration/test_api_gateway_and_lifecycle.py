@@ -377,3 +377,73 @@ def test_monitor_tick_does_not_kill_session_while_bootstrapping_model_pull(tmp_p
     assert tick["active"] is True
     assert tick.get("bootstrapping") is True
     assert sup.storage.get_session("slt-aihub-a100pull")["status"] == "leased"
+
+
+def _idle_balance_gap(tmp_path, age_hours=72):
+    from types import SimpleNamespace
+
+    settings, sup, colab = _make_isolated_supervisor(tmp_path)
+    sup.account = SimpleNamespace(account_ref="teste-local")
+    sup.storage.record_usage_sample(
+        account_ref=sup.account_ref, source="colab_cli", metric_kind="measured",
+        sampled_at=utc_now() - timedelta(hours=age_hours), balance_ccu=Decimal("580"),
+        rate_ccu_per_hour=Decimal("0"), active_assignments=0, delta_balance_ccu=Decimal("3"),
+    )
+    colab.balance = Decimal("200")
+    return sup, colab
+
+
+def test_idle_balance_gap_keeps_balance_and_audit_without_project_charge(tmp_path):
+    sup, _ = _idle_balance_gap(tmp_path)
+    result = sup.refresh_usage()
+    assert result["metric_kind"] == "unattributed"
+    assert Decimal(result["unattributed_ccu"]) == 380
+    assert result["delta_balance_ccu"] is None
+    sup.refresh_usage()
+    status = sup.get_budget_status()
+    assert Decimal(status["observed_balance_ccu"]) == 200
+    assert Decimal(status["cycle_consumed_ccu"]) == 3
+    assert Decimal(status["cycle_remaining_ccu"]) == 177
+    hours = sup.storage.get_hourly_usage_series(account_ref=sup.account_ref)
+    assert Decimal(hours[-1]["unattributed_ccu"]) == 380
+    assert Decimal(hours[-1]["observed_ccu"]) == 0
+    assert sup.plan_session(gpu="T4", model_id="qwen2.5-coder:7b", duration_minutes=10)["viable"]
+
+
+def test_idle_balance_gap_still_respects_reserve(tmp_path):
+    sup, colab = _idle_balance_gap(tmp_path)
+    colab.balance = Decimal("15")
+    assert sup.refresh_usage()["metric_kind"] == "unattributed"
+    assert not sup.plan_session(gpu="T4", model_id="qwen2.5-coder:7b", duration_minutes=10)["viable"]
+
+
+def test_gap_with_session_still_enforces_monthly_cap(tmp_path):
+    sup, _ = _idle_balance_gap(tmp_path)
+    sup.storage.upsert_session({"session_name": "teste", "backend": "colab", "status": "stopped",
+                                "created_at_utc": to_utc_iso(utc_now() - timedelta(hours=2))})
+    assert sup.refresh_usage()["metric_kind"] == "measured"
+    assert not sup.plan_session(gpu="T4", model_id="qwen2.5-coder:7b", duration_minutes=10)["viable"]
+
+
+def test_short_interval_and_missing_session_check_remain_conservative(tmp_path):
+    sup, _ = _idle_balance_gap(tmp_path / "curto", 1)
+    assert sup.refresh_usage()["metric_kind"] == "measured"
+    sup, colab = _idle_balance_gap(tmp_path / "rede")
+    colab.fail_stop_network = True
+    assert sup.refresh_usage()["metric_kind"] == "measured"
+
+
+def test_only_stale_monthly_limit_warning_is_cleared(tmp_path):
+    sup, _ = _idle_balance_gap(tmp_path)
+    sup.refresh_usage()
+    reason = "Teto mensal do projeto atingido (383/180 CCUs)."
+    sup._conn_progress.update(state="failed", stage="preflight", detail=reason,
+        last_result={"blocked_by_budget": True, "reasons": [reason]})
+    assert sup.get_connection_progress()["state"] == "idle"
+    sup._conn_progress["last_result"]["reasons"].append("Outro bloqueio")
+    assert sup.get_connection_progress()["state"] == "failed"
+    sup._conn_progress["last_result"]["reasons"] = [reason]
+    sup.storage.record_usage_sample(account_ref=sup.account_ref, source="colab_cli",
+        metric_kind="measured", balance_ccu=Decimal("10"), rate_ccu_per_hour=Decimal(1),
+        active_assignments=1, delta_balance_ccu=Decimal("190"))
+    assert sup.get_connection_progress()["state"] == "failed"

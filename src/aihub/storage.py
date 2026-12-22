@@ -630,6 +630,20 @@ class HubStorage:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def has_colab_activity_since(self, previous: dict[str, Any]) -> bool:
+        """Procura sessões novas e lacunas na telemetria antes de excluir uma diferença."""
+        since = previous["sampled_at_utc"]
+        with self.connect() as conn:
+            return bool(conn.execute(
+                """SELECT 1 FROM sessions WHERE backend = 'colab'
+                   AND (created_at_utc >= ? OR started_at_utc >= ?
+                        OR (stopped_at_utc >= ? AND (final_balance_ccu IS NULL OR final_balance_ccu != ?)))
+                   UNION ALL
+                   SELECT 1 FROM usage_samples WHERE id > ? AND account_ref = ?
+                   LIMIT 1""",
+                (since, since, since, previous["balance_ccu"], previous["id"], previous["account_ref"]),
+            ).fetchone())
+
     def get_cycle_consumed_ccu(self, days_window: int = 30, account_ref: str | None = None) -> Decimal:
         cutoff = to_utc_iso(utc_now() - timedelta(days=days_window))
         clause, params = self._account_filter(account_ref)
@@ -692,15 +706,14 @@ class HubStorage:
     def get_hourly_usage_series(self, hours: int = 48, account_ref: str | None = None) -> list[dict[str, Any]]:
         """Consumo por hora visto pelo Studio (UTC): CCUs estimados/observados e maior taxa CCU/h.
 
-        Só reflete leituras feitas pelo Studio; uso pelo site do Colab aparece pela
-        queda do saldo entre leituras, sem detalhe de máquina.
+        Uma diferença sem atribuição fica separada do consumo do projeto.
         """
         cutoff = to_utc_iso(utc_now() - timedelta(hours=hours))
         clause, params = self._account_filter(account_ref)
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT substr(sampled_at_utc, 1, 13) AS hour_utc, metric_kind, delta_balance_ccu, "
-                "estimated_interval_ccu, rate_ccu_per_hour, balance_ccu FROM usage_samples "
+                "estimated_interval_ccu, rate_ccu_per_hour, balance_ccu, discrepancy_ccu FROM usage_samples "
                 f"WHERE sampled_at_utc >= ? AND {clause} ORDER BY sampled_at_utc ASC",
                 (cutoff, *params),
             ).fetchall()
@@ -710,7 +723,9 @@ class HubStorage:
                                                    "max_rate_ccu_per_hour": Decimal("0"), "last_balance_ccu": None})
             delta = Decimal(r["delta_balance_ccu"]) if r["delta_balance_ccu"] else Decimal("0")
             est = Decimal(r["estimated_interval_ccu"]) if r["estimated_interval_ccu"] else Decimal("0")
-            if r["metric_kind"] != "renewal" and delta > 0:
+            if r["metric_kind"] == "unattributed":
+                b["unattributed_ccu"] = b.get("unattributed_ccu", Decimal(0)) + Decimal(r["discrepancy_ccu"] or "0")
+            elif r["metric_kind"] != "renewal" and delta > 0:
                 b["observed_ccu"] += delta
             if est > 0:
                 b["estimated_ccu"] += est
@@ -721,6 +736,7 @@ class HubStorage:
         return [
             {"hour_utc": h + ":00Z", "estimated_ccu": str(v["estimated_ccu"].quantize(Decimal("0.0001"))),
              "observed_ccu": str(v["observed_ccu"].quantize(Decimal("0.0001"))),
+             "unattributed_ccu": str(v.get("unattributed_ccu", Decimal(0))),
              "max_rate_ccu_per_hour": str(v["max_rate_ccu_per_hour"]), "last_balance_ccu": v["last_balance_ccu"]}
             for h, v in sorted(buckets.items())
         ]

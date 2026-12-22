@@ -2004,7 +2004,10 @@
           <div><strong>Lido em</strong><br>${st.sampled_at_utc ? new Date(st.sampled_at_utc).toLocaleString("pt-BR") : "—"}</div>
         </div>
         <div class="hour-chart" aria-label="Consumo por hora nas últimas 48 horas">${bars || "<em>Sem uso registrado nas últimas 48 horas.</em>"}</div>
-        <p class="small-note">${escapeHtml(st.plan_note)} O gráfico mostra o que o Studio registrou; uso pelo site do Colab aparece como queda de saldo.</p>`;
+        <p class="small-note">${escapeHtml(st.plan_note)} O gráfico mostra o consumo registrado pelo Studio.</p>
+        ${(st.hourly || []).filter(h => Number(h.unattributed_ccu) > 0).map(h =>
+          `<p class="small-note">O saldo caiu ${fmtCcu(h.unattributed_ccu)} CCUs entre leituras sem sessão identificada. Essa diferença ficou fora do consumo do projeto. O Google não informou a causa.</p>`
+        ).join("")}`;
     } catch (err) { box.textContent = err.message; }
   }
   async function checkColabAccount() {

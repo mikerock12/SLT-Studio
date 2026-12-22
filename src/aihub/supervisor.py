@@ -201,6 +201,17 @@ class HubSupervisor:
             snap["steps"] = [dict(s) for s in (self._conn_progress.get("steps") or [])]
             if self._conn_started_monotonic is not None and snap["state"] in ("connecting", "switching_model"):
                 snap["elapsed_seconds"] = int(max(0.0, time.monotonic() - self._conn_started_monotonic))
+        # Uma recusa antiga deixa de representar o orçamento após reconciliação
+        # ou quando o gasto sai da janela móvel. Preserve outros erros.
+        result = snap.get("last_result") or {}
+        reasons = result.get("reasons") or []
+        if (snap["state"] == "failed" and snap["stage"] == "preflight"
+                and result.get("blocked_by_budget") and len(reasons) == 1
+                and reasons[0].startswith("Teto mensal do projeto atingido")
+                and self.storage.get_cycle_consumed_ccu(account_ref=self.account_ref)
+                < self.settings.budget.monthly_cap_ccu):
+            snap = self._build_idle_progress()
+
         # Sincroniza com SQLite caso já exista uma sessão ativa real
         if snap["state"] == "idle":
             active = [s for s in self.storage.get_active_managed_sessions() if s.get("status") == "active"]
@@ -445,6 +456,24 @@ class HubSupervisor:
         )
         ext_count = max(0, total_assign - managed_remote_count)
 
+        # O saldo pertence à conta inteira. Após uma lacuna maior que uma
+        # sessão, duas leituras ociosas não demonstram uso pelo projeto.
+        # Mantenha o saldo oficial e a diferença na auditoria, sem presumir
+        # expiração nem dispensar a reserva ou os limites das sessões.
+        if (prev and prev_dt and self.account_ref and prev["account_ref"] == self.account_ref
+                and prev["source"] == parsed.source == "colab_cli"
+                and now_dt - prev_dt > timedelta(minutes=self.settings.budget.session_max_minutes)
+                and integ.delta_balance_ccu is not None and integ.delta_balance_ccu > 0
+                and not session_name and not prev["session_name"] and not managed_active
+                and ok_sess and not remote_sessions and parsed.active_assignments == 0
+                and prev["active_assignments"] == prev["managed_sessions_count"] == prev["external_sessions_count"] == 0
+                and parsed.rate_ccu_per_hour == 0 and prev["rate_ccu_per_hour"] is not None
+                and Decimal(prev["rate_ccu_per_hour"]) == 0
+                and not self.colab.list_unresolved_leases()
+                and not self.storage.has_colab_activity_since(prev)):
+            integ.metric_kind = "unattributed"
+            integ.delta_balance_ccu = None
+
         self.storage.record_usage_sample(
             account_ref=self.account_ref,
             source="colab_cli",
@@ -487,6 +516,7 @@ class HubSupervisor:
             "managed_sessions_count": managed_remote_count,
             "external_sessions_count": ext_count,
             "metric_kind": integ.metric_kind,
+            "unattributed_ccu": str(integ.discrepancy_ccu) if integ.metric_kind == "unattributed" else None,
             "delta_balance_ccu": str(integ.delta_balance_ccu) if integ.delta_balance_ccu is not None else None,
             "estimated_interval_ccu": str(integ.estimated_interval_ccu),
             "remote_sessions": [rs.__dict__ for rs in remote_sessions] if ok_sess else [],

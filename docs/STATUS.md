@@ -1,5 +1,11 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Reconciliação local de CCUs · 22/12/2026
+
+Após um intervalo maior que o limite de uma sessão, o Studio separa uma queda de saldo do consumo do projeto quando as duas leituras oficiais da mesma conta indicam inatividade e não há evidência de uso pelo Studio. Se houver falha na consulta de sessões, trabalho em andamento ou dados insuficientes, o cálculo permanece conservador. O painel preserva a diferença sem atribuir sua causa e deixa de repetir a recusa anterior quando o único motivo era um teto já recomposto. O saldo oficial e a reserva continuam valendo.
+
+A CI local passou com 210 testes Python e 4 JavaScript. Cinco casos novos cobrem a diferença sem atribuição, a reserva, sessões registradas, intervalos curtos, falha de consulta e a exibição do aviso. A validação não iniciou máquinas. Alteração local posterior à release 1.4.1.
+
 ## Atualização de instalações 1.3 no Windows · 22/12/2026
 
 A etapa de importação da versão 1.4.0 falhava quando o instalador encontrava o modelo antigo de settings.toml. O carregador agora reconhece os caminhos padrão das duas versões e mantém as pastas personalizadas. A correção não reescreve o arquivo local nem transfere o banco de dados.
