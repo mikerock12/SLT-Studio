@@ -20,7 +20,7 @@ def test_window_bounds_and_monitor_change(tmp_path):
 def test_media_entries_never_sent_to_ollama():
     cfg = load_settings()
     media = json.loads((cfg.root_dir / "config/media.json").read_text(encoding="utf-8"))
-    assert len(set(m["id"] for m in media)) == 13
+    assert len(set(m["id"] for m in media)) == 18
     for m in media:
         assert cfg.get_model(m["id"]) is None
         assert re.fullmatch("[a-f0-9]{40}", m["revision_digest"])

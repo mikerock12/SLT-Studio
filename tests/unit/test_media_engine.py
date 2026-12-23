@@ -1,5 +1,4 @@
 """Contratos da instalação remota. Não baixa pesos nem solicita GPU."""
-import hashlib
 import json
 import subprocess
 import sys
@@ -8,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from aihub.backends.colab import DriveMountResult
 
 from colab import media_engine as engine
 from aihub.media import invoke
@@ -79,7 +77,7 @@ def test_deadline_prevents_install_after_timeout():
     assert exc.value.report == {"error":"timeout", "stage":"venv"}
 
 
-def test_drive_restore_uses_lease_with_time_for_unmount():
+def test_remote_time_limit_respects_the_lease():
     limits = []
 
     def remote(name, code, timeout, on_line=None):
@@ -89,12 +87,11 @@ def test_drive_restore_uses_lease_with_time_for_unmount():
     sup = SimpleNamespace(settings=SimpleNamespace(root_dir=Path(__file__).parents[2]),
                           colab=SimpleNamespace(exec_inline_python=remote), _update_progress=lambda **k: None)
     deadline = (utc_now() + timedelta(minutes=30)).isoformat()
-    invoke(sup, "test", {}, deadline, drive_cache=True)
+    invoke(sup, "test", {}, deadline)
     invoke(sup, "test", {}, deadline, prompt="test")
-    assert 1655 <= limits[0] <= 1660
-    assert limits[1] == 1215
+    assert limits == [1215, 1215]
     with pytest.raises(RuntimeError, match="Tempo restante"):
-        invoke(sup, "test", {}, (utc_now()+timedelta(seconds=150)).isoformat(), drive_cache=True)
+        invoke(sup, "test", {}, (utc_now()+timedelta(seconds=45)).isoformat())
     assert len(limits) == 2
 
 
@@ -112,244 +109,6 @@ def test_pipeline_cache_uses_index_without_requiring_alternative_weights(tmp_pat
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=fetch))
     assert engine.cached_pipeline("Tongyi-MAI/Z-Image-Turbo", folder.name) == folder
 
-
-
-@pytest.mark.parametrize("folder", ["MyDrive", "My Drive", "Meu Drive"])
-def test_drive_cache_roundtrip_and_corruption(tmp_path, monkeypatch, folder):
-    drive = tmp_path / "drive" / folder
-    drive.mkdir(parents=True)
-    monkeypatch.setattr(engine, "DRIVE_MOUNT", drive.parent)
-    monkeypatch.setattr(engine.os.path, "ismount", lambda path: path == drive.parent)
-    data = b"example checkpoint"
-    sha = hashlib.sha256(data).hexdigest()
-    rev = "a" * 40
-    name = "transformer/example.safetensors"
-    entry = SimpleNamespace(lfs=SimpleNamespace(sha256=sha), size=len(data), rfilename=name)
-    info = SimpleNamespace(sha=rev, siblings=[entry])
-    api = SimpleNamespace(model_info=lambda *args, **kwargs: info)
-    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
-        HfApi=lambda: api, constants=SimpleNamespace(HF_HUB_CACHE=tmp_path)))
-    monkeypatch.setitem(sys.modules, "huggingface_hub.file_download",
-                        SimpleNamespace(repo_folder_name=lambda **kwargs: "model"))
-    local = tmp_path / "model/snapshots" / rev / name
-    local.parent.mkdir(parents=True)
-    local.write_bytes(data)
-    weights = {name:True}
-    args = ("org/model", rev, weights)
-    assert engine.sync_weights(*args, restore=False) == 1
-    assert engine.sync_weights(*args, restore=False) == 0
-    local.unlink()
-    assert engine.sync_weights(*args, restore=True) == 1
-    assert local.read_bytes() == data
-    local.unlink()
-    saved = next(drive.rglob("*.safetensors"))
-    saved.write_bytes(b"!" * len(data))
-    assert engine.sync_weights(*args, restore=True) == 0
-    assert not local.exists() and not list(tmp_path.rglob("*.part"))
-    local.write_bytes(data)
-    assert engine.sync_weights(*args, restore=False) == 1
-    assert saved.read_bytes() == data
-    assert not list(drive.rglob("*.json"))
-
-    # Duas cópias simultâneas, uma delas corrompida. Não publique a parcial.
-    import threading
-    second = "transformer/second.safetensors"
-    other = hashlib.sha256(data + data).hexdigest()
-    info.siblings.append(SimpleNamespace(lfs=SimpleNamespace(sha256=other),
-                                         size=len(data)*2, rfilename=second))
-    saved.with_name(other + ".safetensors").write_bytes(b"!" * (len(data)*2))
-    local.unlink()
-    weights.update({name: True, second: True})
-    barrier = threading.Barrier(2, timeout=10)
-    original = engine.copy_weight
-
-    def simultaneous(*args):
-        barrier.wait()
-        return original(*args)
-
-    monkeypatch.setattr(engine, "copy_weight", simultaneous)
-    assert engine.sync_weights(*args, restore=True) == 1
-    assert weights == {name: True, second: False}
-    assert local.read_bytes() == data and not (local.parent / "second.safetensors").exists()
-    assert not list(tmp_path.rglob("*.part"))
-
-
-def _drive_sup(tmp_path, mount, decide=lambda reason: "skip", mounted=True):
-    calls = []
-
-    def worker(*args, **kwargs):
-        calls.append("worker-drive" if kwargs["drive_cache"] else "worker-download")
-        if kwargs["drive_cache"] and calls.count("worker-drive") and mounted == "worker":
-            raise RuntimeError("drive failure")
-        return {"ready": True}
-
-    def execute(name, code, **kwargs):
-        if "STUDIO_MOUNTED" in code:
-            return True, "STUDIO_MOUNTED" if mounted is True or mounted == "worker" else "", ""
-        assert "flush_and_unmount" in code
-        calls.append("unmount")
-        return True, "STUDIO_UNMOUNTED", ""
-
-    def counted(name, timeout, confirm):
-        calls.append("mount")
-        return mount(name, timeout, confirm)
-
-    sup = SimpleNamespace(settings=SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path)),
-                          colab=SimpleNamespace(mount_drive=counted, exec_inline_python=execute),
-                          wait_drive_confirmation=lambda timeout, url="": True,
-                          wait_drive_decision=lambda reason, timeout=120.0: calls.append("ask") or decide(reason),
-                          _update_progress=lambda **kwargs: None)
-    return sup, calls, worker
-
-
-@pytest.mark.parametrize("failure", ["worker", None])
-def test_drive_mount_cleanup(tmp_path, monkeypatch, failure):
-    from aihub import media
-
-    sup, calls, worker = _drive_sup(tmp_path, lambda *a: DriveMountResult(True, "ok"),
-                                    mounted="worker" if failure else True)
-    monkeypatch.setattr(media, "invoke", worker)
-    args = (sup, "session", {"name": "Model"}, (utc_now()+timedelta(minutes=10)).isoformat())
-    if failure:
-        with pytest.raises(RuntimeError, match="drive failure"):
-            media.prepare(*args, drive_cache=True)
-    else:
-        media.prepare(*args, drive_cache=True)
-    assert calls == ["mount", "worker-drive", "unmount"]
-
-
-def test_drive_failure_retries_then_succeeds(tmp_path, monkeypatch):
-    from aihub import media
-
-    results = iter([DriveMountResult(False, "propagation_failed:403"), DriveMountResult(True, "ok")])
-    reasons = []
-    sup, calls, worker = _drive_sup(tmp_path, lambda *a: next(results),
-                                    decide=lambda reason: reasons.append(reason) or "retry")
-    monkeypatch.setattr(media, "invoke", worker)
-    media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    assert calls == ["mount", "ask", "mount", "worker-drive", "unmount"]
-    assert "conta do Colab" in reasons[0]
-
-
-@pytest.mark.parametrize("mounted", [True, False])
-def test_drive_skip_downloads_without_cache(tmp_path, monkeypatch, mounted):
-    from aihub import media
-
-    def mount(*args):
-        if mounted:
-            raise TimeoutError()
-        return DriveMountResult(False, "cli_exit")
-
-    sup, calls, worker = _drive_sup(tmp_path, mount)
-    monkeypatch.setattr(media, "invoke", worker)
-    media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    assert calls == ["mount", "ask", "unmount", "worker-download"]
-
-
-@pytest.mark.parametrize("cancel_at", ["confirm", "decision"])
-def test_drive_cancel_never_starts_download(tmp_path, monkeypatch, cancel_at):
-    import threading
-    from aihub import media
-
-    cancel = threading.Event()
-
-    def mount(*args):
-        if cancel_at == "confirm":
-            cancel.set()
-            raise TimeoutError()
-        return DriveMountResult(False, "propagation_failed:403")
-
-    sup, calls, worker = _drive_sup(tmp_path, mount,
-                                    decide=lambda reason: cancel.set() or "skip")
-    sup._cancel_requested = cancel
-    monkeypatch.setattr(media, "invoke", worker)
-    with pytest.raises(RuntimeError, match="cancelada"):
-        media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    assert not any(c.startswith("worker") for c in calls)
-
-
-def test_drive_unconfirmed_unmount_blocks_download(tmp_path, monkeypatch):
-    from aihub import media
-
-    sup, calls, worker = _drive_sup(tmp_path, lambda *a: DriveMountResult(False, "cli_exit"))
-    sup.colab.exec_inline_python = lambda *a, **k: (False, "", "")
-    monkeypatch.setattr(media, "invoke", worker)
-    with pytest.raises(RuntimeError, match="desmontagem"):
-        media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    assert not any(c.startswith("worker") for c in calls)
-
-
-def test_drive_cli_waits_for_confirmation(tmp_path, monkeypatch):
-    from aihub.backends.colab import ColabBackend
-
-    cli = ColabBackend(SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path)))
-    fake = tmp_path / "fake.py"
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "perfil normal"))
-    url = "https://accounts.google.com/o/oauth2/auth?secret=1"
-    fake.write_text("import os,sys,base64\nassert os.environ['USERPROFILE']==sys.argv[1]\n"
-                    "print('STUDIO_DRIVE_URL:'+base64.urlsafe_b64encode(sys.argv[2].encode()).decode(),flush=True)\n"
-                    "print('Press Enter after you have granted access... ',end='',flush=True)\n"
-                    "sys.exit(0 if sys.stdin.readline()==chr(10) else 1)\n")
-    monkeypatch.setattr(cli, "_drive_cmd", lambda scratch, name: [
-        sys.executable, str(fake), str(tmp_path / "perfil normal"), url
-    ])
-    seen = []
-    result = cli.mount_drive("test", 20, lambda seconds, link: seen.append((seconds, link)) or True)
-    assert result.ok and len(seen) == 1 and 0 < seen[0][0] <= 10 and seen[0][1] == url
-    with pytest.raises(TimeoutError):
-        cli.mount_drive("test", 20, lambda seconds, link: False)
-
-
-def test_drive_cli_reports_failure_and_rejects_foreign_link(tmp_path, monkeypatch):
-    from aihub.backends.colab import ColabBackend
-
-    cli = ColabBackend(SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path)))
-    fake = tmp_path / "fake.py"
-    fake.write_text("import sys,base64\n"
-                    "print('STUDIO_DRIVE_URL:'+base64.urlsafe_b64encode(b'https://evil.example/x').decode(),flush=True)\n"
-                    "print('Press Enter after you have granted access... ',end='',flush=True)\n"
-                    "sys.stdin.readline()\nprint('STUDIO_DRIVE_FAIL:403',flush=True)\n")
-    monkeypatch.setattr(cli, "_drive_cmd", lambda scratch, name: [sys.executable, str(fake)])
-    links = []
-    result = cli.mount_drive("test", 20, lambda seconds, link: links.append(link) or True)
-    assert not result and result.reason == "propagation_failed:403" and links == [""]
-
-
-def test_drive_cli_isolates_only_its_files(tmp_path, monkeypatch):
-    from aihub.backends import drive_cli
-    from aihub.backends.colab import ColabBackend
-
-    python = tmp_path / "google-colab-cli/Scripts/python.exe"
-    python.parent.mkdir(parents=True)
-    python.touch()
-    cfg = SimpleNamespace(storage=SimpleNamespace(uv_tool_dir=tmp_path),
-                          colab=SimpleNamespace(cli_binary="colab.exe", auth_provider="oauth2",
-                                                sessions_config_path=tmp_path / "sessions.json"))
-    scratch = tmp_path / "temporário"
-    cmd = ColabBackend(cfg)._drive_cmd(str(scratch), "test")
-    assert cmd[:5] == [str(python), "-I", "-X", "utf8", "-u"]
-    assert Path(cmd[5]) == Path(drive_cli.__file__)
-    monkeypatch.setattr(sys, "argv", cmd[5:])
-    original = engine.os.path.expanduser
-    normal = original("~")
-
-    def fake_main():
-        assert sys.argv[1:] == ["--config", str(cfg.colab.sessions_config_path),
-                                "--auth", "oauth2", "drivemount", "-s", "test"]
-        assert engine.os.path.expanduser("~") == normal
-        assert engine.os.path.expanduser("~/.config/other") == original("~/.config/other")
-        for path in ("~/.config/colab-cli", "~/.config/colab-cli/history", "~/.colab-cli-oauth-config.json"):
-            assert Path(engine.os.path.expanduser(path)) == scratch / path[2:]
-        raise SystemExit(0)
-
-    auto = SimpleNamespace(show_drive_auth_url=lambda uri: False,
-                           _report_propagation_failure=lambda *args: None)
-    monkeypatch.setitem(sys.modules, "colab_cli.cli", SimpleNamespace(main=fake_main))
-    monkeypatch.setitem(sys.modules, "colab_cli.commands", SimpleNamespace(automation=auto))
-    with pytest.raises(SystemExit) as result:
-        drive_cli.main()
-    assert result.value.code == 0
-    assert engine.os.path.expanduser is original
 
 
 def _fake_torch():
@@ -402,13 +161,20 @@ def test_reference_pipelines_receive_image(monkeypatch, model_id, mode):
 
         def __call__(self, **kwargs):
             calls["call"] = kwargs
-            return "output"
+            return SimpleNamespace(name="output")
 
     monkeypatch.setitem(sys.modules, "torch", _fake_torch())
     monkeypatch.setattr(engine, "reference_image", lambda data, size: ("IMG", size))
+    if model.get("audio"):
+        # O texto chega codificado por outro processo; aqui basta ver qual pedido foi enviado.
+        monkeypatch.setattr(engine, "encoded_text", lambda job: {"prompt": job["prompt"]})
+        monkeypatch.setattr(engine, "quantized_ltx2", lambda *a: {})
+        monkeypatch.setattr(engine, "audio_arguments", dict)
+        monkeypatch.setattr(engine, "available_ram", lambda: None)
+        Pipe.vocoder = SimpleNamespace(config=SimpleNamespace(output_sampling_rate=48000))
     job = dict(model=model, params=params, prompt="praia", reference=png, strength=strength, reference_mode=mode)
     job["prompt"] = engine.reference_prompt(model["pipeline"], mode, job["prompt"])
-    assert engine.generate_generic(Pipe, "folder", model["pipeline"], "bf16", {}, 80, job)[0] == "output"
+    assert engine.generate_generic(Pipe, "folder", model["pipeline"], "bf16", {}, 80, job)[0].name == "output"
     kwargs = calls["call"]
     assert kwargs["image"] == ("IMG", (params["width"], params["height"]))
     assert ("strength" in kwargs) == model["reference"]["strength"]
@@ -546,90 +312,6 @@ def test_colab_exec_streaming_delivers_lines_live(tmp_path, monkeypatch):
         cli.run_cli_streaming(["new"], timeout=5, stdin_text="", on_line=print)
 
 
-def _stuck_kernel(sup, calls, clears_after=1):
-    """drive.mount() abandonado prende o kernel até um restart-kernel."""
-    state = {"stuck": False, "restarts": 0}
-    mount, execute = sup.colab.mount_drive, sup.colab.exec_inline_python
-
-    def stuck_mount(*args):
-        state["stuck"] = True  # o CLI do PC morreu, a célula seguiu presa na VM
-        return mount(*args)
-
-    def maybe_stuck(name, code, **kwargs):
-        if state["stuck"]:
-            calls.append("timeout")
-            return False, "", "timeout"
-        return execute(name, code, **kwargs)
-
-    def restart(name):
-        calls.append("restart")
-        state["restarts"] += 1
-        if state["restarts"] >= clears_after:
-            state["stuck"] = False
-        return True
-
-    sup.colab.mount_drive, sup.colab.exec_inline_python = stuck_mount, maybe_stuck
-    sup.colab.restart_kernel = restart
-    return state
-
-
-@pytest.mark.parametrize("clears_after", [1, 2])
-def test_abandoned_drive_mount_is_cleared_and_download_continues(tmp_path, monkeypatch, clears_after):
-    from aihub import media
-
-    def mount(*args):
-        raise TimeoutError()
-
-    sup, calls, worker = _drive_sup(tmp_path, mount)
-    _stuck_kernel(sup, calls, clears_after)
-    monkeypatch.setattr(media, "invoke", worker)
-    media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    if clears_after == 1:
-        assert calls == ["mount", "restart", "ask", "unmount", "worker-download"]
-    else:  # a desmontagem não responde: reinicia de novo e confere antes de baixar
-        assert calls == ["mount", "restart", "ask", "timeout", "restart", "unmount", "worker-download"]
-
-
-def test_drive_error_is_not_hidden_by_unmount_failure(tmp_path, monkeypatch):
-    from aihub import media
-
-    sup, calls, _ = _drive_sup(tmp_path, lambda *a: DriveMountResult(True, "ok"))
-
-    def worker(*args, **kwargs):
-        raise RuntimeError("Sem espaço em disco na VM.")
-
-    def execute(name, code, **kwargs):
-        if "STUDIO_MOUNTED" in code:
-            return True, "STUDIO_MOUNTED", ""
-        return False, "", "timeout"
-
-    sup.colab.exec_inline_python = execute
-    sup.colab.restart_kernel = lambda name: calls.append("restart") or True
-    monkeypatch.setattr(media, "invoke", worker)
-    with pytest.raises(RuntimeError) as err:
-        media.prepare(sup, "s", {"name": "M"}, (utc_now()+timedelta(minutes=10)).isoformat(), drive_cache=True)
-    assert "Sem espaço em disco" in str(err.value) and "desmontagem" in str(err.value)
-    assert calls == ["mount", "restart"]
-
-
-def test_restart_kernel_uses_official_cli_without_creating_vm(tmp_path, monkeypatch):
-    import subprocess
-    from aihub.backends.colab import ColabBackend
-
-    cli = ColabBackend(SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path)))
-    seen = []
-    monkeypatch.setattr(cli, "run_cli", lambda args, timeout=60.0: seen.append(args) or
-                        subprocess.CompletedProcess(args, 0, "", ""))
-    assert cli.restart_kernel("slt-aihub-x") and seen == [["restart-kernel", "-s", "slt-aihub-x"]]
-
-    def slow(args, timeout=60.0):
-        raise subprocess.TimeoutExpired(args, timeout)
-
-    monkeypatch.setattr(cli, "run_cli", slow)
-    assert cli.restart_kernel("slt-aihub-x") is False
-
-
-
 def _oom_torch():
     class OutOfMemoryError(RuntimeError):
         pass
@@ -746,3 +428,355 @@ def test_generation_progress_shows_step_and_percent():
     on_line('STUDIO_PROGRESS:{"phase": "retry_memory"}')
     assert "economia de memória" in progress["detail"]
     on_line("lixo")
+
+
+# --- RAM real, pedido em inglês e pedidos longos ---
+
+def _weights(path, tensors):
+    header, offset = {}, 0
+    for name, dtype, size in tensors:
+        header[name] = {"dtype": dtype, "shape": [size], "data_offsets": [offset, offset + size]}
+        offset += size
+    raw = json.dumps(header).encode()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(len(raw).to_bytes(8, "little") + raw + b"\0" * offset)
+
+
+def test_ram_estimate_counts_fp32_as_16_bits_but_keeps_vae(tmp_path):
+    _weights(tmp_path / "transformer/a.safetensors", [("x", "F32", 4000), ("y", "BF16", 1000)])
+    _weights(tmp_path / "vae/a.safetensors", [("x", "F32", 400)])
+    assert engine.loaded_bytes(tmp_path) == 2000 + 1000 + 400
+    # Cabeçalho ilegível: usa o tamanho do arquivo, sem inventar economia.
+    (tmp_path / "vae/b.safetensors").write_bytes(b"\xff" * 100)
+    assert engine.loaded_bytes(tmp_path) == 3400 + 100
+
+
+def test_negative_prompt_and_guidance_follow_the_pipeline():
+    p = dict(width=1024, height=1024, steps=30, cfg=1, seed=1)
+    qwen = engine.options("QwenImage21Pipeline", p, "ruim")
+    assert qwen["true_cfg_scale"] == 1 and "negative_prompt" not in qwen
+    assert engine.options("QwenImagePipeline", {**p, "cfg": 4})["negative_prompt"] == " "
+    assert engine.options("StableDiffusionXLPipeline", {**p, "cfg": 6}, "ruim")["negative_prompt"] == "ruim"
+    assert "negative_prompt" not in engine.options("Flux2KleinPipeline", {**p, "cfg": 4}, "ruim")
+    assert "negative_prompt" not in engine.options("HunyuanVideo15Pipeline", {**p, "frames": 33, "fps": 24}, "ruim")
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Três gatos laranja sentados em um sofá azul", True),
+    ("uma mulher de jaqueta vermelha na chuva", True),
+    ("tres gatos en un sofá azul", True),
+    ("Three orange cats sitting on a blue sofa", False),
+    ('A wooden sign with the text "PADARIA DO ZÉ" in front of the house', False),
+    ("portrait, 85mm, cinematic lighting", False),
+])
+def test_only_translates_portuguese_or_spanish(text, expected):
+    assert engine.needs_translation(text) is expected
+
+
+def test_translation_keeps_quoted_text():
+    seen = []
+
+    def run(parts):
+        seen.extend(parts)
+        return [p.replace("Uma placa com", "A sign with").replace("Fundo branco", "White background") for p in parts]
+
+    assert engine.translate('Uma placa com "PADARIA DO ZÉ". Fundo branco.', run) == \
+        'A sign with "PADARIA DO ZÉ". White background.'
+    assert all("PADARIA" not in part for part in seen)
+    assert engine.translate('Uma placa com "OI"', lambda parts: ["A sign"]) == 'A sign, with the text "OI"'
+
+
+def test_failed_translation_keeps_the_original(monkeypatch):
+    monkeypatch.setitem(sys.modules, "transformers", None)
+    assert engine.english_prompt("uma mulher de jaqueta na chuva") == "uma mulher de jaqueta na chuva"
+
+
+def test_long_prompts_are_split_instead_of_cut():
+    blocks = engine.token_chunks(list(range(100)), 900, 901)
+    assert [len(b) for b in blocks] == [77, 77]
+    assert blocks[0][1:76] == list(range(75)) and blocks[1][1:26] == list(range(75, 100))
+    assert len(engine.token_chunks([], 900, 901, 2)) == 2
+
+
+def test_adult_terms_do_not_become_girl_or_boy():
+    from aihub.content_guard import check_prompt
+
+    assert engine.adult_terms("Uma moça jovem de jaqueta") == "Uma mulher jovem de jaqueta"
+    assert engine.adult_terms("Duas moças e dois rapazes") == "Duas mulheres e dois homens"
+    assert engine.adult_terms("garotas jovens na praia") == "mulheres jovens na praia"
+    assert engine.adult_terms("Uma jovem de 25 anos") == "Uma mulher jovem de 25 anos"
+    assert engine.adult_terms("Um jovem, de terno") == "Um homem jovem, de terno"
+    assert engine.adult_terms("uma jovem mulher") == "uma jovem mulher"
+    # Idade menor nunca é trocada, e a trava continua valendo.
+    minor = "uma moça de 15 anos"
+    assert engine.adult_terms(minor) == minor
+    assert check_prompt(minor, adult_model=True)
+
+
+def test_sentencepiece_works_with_colab_protobuf():
+    # A 0.2.3 recusa o protobuf do Colab, e o T5 do LTX-Video e do CogVideoX não abre.
+    assert "sentencepiece==0.2.1" in engine.PACKAGES
+
+
+def test_quantized_transformer_replaces_the_specialists(monkeypatch, tmp_path):
+    model = _catalog()["Phr00t/WAN2.2-14B-Rapid-AllInOne"]
+    item = model["transformer_file"]
+    assert model["adult"] and not model.get("reference")
+    blob = tmp_path / item["sha256"]
+    blob.write_bytes(b"")
+    calls = {}
+
+    class Core:
+        @classmethod
+        def from_single_file(cls, path, **kw):
+            calls["core"] = (path, kw)
+            return "CORE"
+
+    class Pipe:
+        vae = SimpleNamespace(enable_tiling=lambda: None, to=lambda **k: None)
+        # Um GGUF de 14B passaria do limite do offload por camada, que ele não aceita.
+        components = {"transformer": SimpleNamespace(num_parameters=lambda: 14_000_000_000)}
+
+        @classmethod
+        def from_pretrained(cls, folder, **kw):
+            calls["pipe"] = kw
+            return cls()
+
+        def set_progress_bar_config(self, **k):
+            pass
+
+        def enable_model_cpu_offload(self):
+            calls["offload"] = True
+
+        def __call__(self, **kwargs):
+            calls["call"] = kwargs
+            return "output"
+
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
+    monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
+        WanTransformer3DModel=Core, GGUFQuantizationConfig=lambda **k: k,
+        FlowMatchEulerDiscreteScheduler=lambda shift: ("euler", shift)))
+    monkeypatch.setattr(engine, "single_file", lambda m: blob)
+    job = dict(model=model, params=model["defaults"], prompt="corredor escuro")
+    assert engine.generate_generic(Pipe, tmp_path, "WanPipeline", "bf16", {}, 22, job)[0] == "output"
+    assert calls["pipe"]["transformer"] == "CORE" and calls["pipe"]["transformer_2"] is None
+    assert calls["pipe"]["boundary_ratio"] is None and calls["offload"]
+    assert calls["call"]["num_inference_steps"] == 4 and calls["call"]["guidance_scale"] == 1
+
+
+def test_single_file_checks_size_and_hash(monkeypatch, tmp_path):
+    import hashlib
+    item = {"repo": "a/b", "file": "x.gguf", "revision": "r", "bytes": 3, "sha256": hashlib.sha256(b"123").hexdigest()}
+    # O nome do arquivo no cache não importa: o Hub já mudou a organização das pastas.
+    path = tmp_path / "qualquer-nome"
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=lambda *a, **k: str(path)))
+    path.write_bytes(b"123")
+    assert engine.single_file({"transformer_file": item}, local=False) == path
+    assert engine.single_file({"transformer_file": item}) == path
+    path.write_bytes(b"124")
+    with pytest.raises(engine.Failure):
+        engine.single_file({"transformer_file": item}, local=False)
+    path.write_bytes(b"1234")
+    with pytest.raises(engine.Failure):
+        engine.single_file({"transformer_file": item})
+
+
+def test_distilled_ltx_uses_the_fixed_schedule(monkeypatch, tmp_path):
+    from aihub.media import parameters
+
+    model = _catalog()["Lightricks/LTX-Video-0.9.8-13B-distilled"]
+    params, calls = parameters(model, {}), {}
+    with pytest.raises(ValueError):
+        parameters(model, {"frames": 81 + 4})
+
+    class Pipe:
+        vae = SimpleNamespace(enable_tiling=lambda: None)
+        components = {"transformer": SimpleNamespace(num_parameters=lambda: 13_000_000_000)}
+
+        @classmethod
+        def from_pretrained(cls, folder, **kw):
+            return cls()
+
+        def set_progress_bar_config(self, **k):
+            pass
+
+        def enable_sequential_cpu_offload(self):
+            calls["sequential"] = True
+
+        def __call__(self, **kwargs):
+            calls["call"] = kwargs
+            return "output"
+
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
+    job = dict(model=model, params=params, prompt="coffee")
+    assert engine.generate_generic(Pipe, tmp_path, model["pipeline"], "bf16", {}, 22, job)[0] == "output"
+    call = calls["call"]
+    assert calls["sequential"] and "num_inference_steps" not in call and len(call["timesteps"]) == params["steps"]
+    assert call["frame_rate"] == 24 and call["num_frames"] == 97 and call["decode_timestep"] == .05
+    assert engine.fixed_arguments({"fixed_arguments": {"output_type": "x", "timesteps": [1]}}) == {"timesteps": [1]}
+
+
+def test_repeated_weights_count_once(tmp_path, monkeypatch):
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"x" * 100)
+    for part in ("transformer", "vae/transformer"):
+        (tmp_path / "s" / part).mkdir(parents=True)
+        (tmp_path / "s" / part / "a.safetensors").write_bytes(b"x" * 100)
+    (tmp_path / "s" / "vae" / "b.safetensors").write_bytes(b"y" * 7)
+    assert engine.weights_bytes(tmp_path / "s") == 207
+    # No cache do Hub as duas pastas apontam para o mesmo arquivo.
+    real = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: blob if self.name == "a.safetensors" else real(self, *a, **k))
+    assert engine.weights_bytes(tmp_path / "s") == engine.loaded_bytes(tmp_path / "s") == 107
+
+
+@pytest.mark.parametrize("frames,expected", [(97, 1), (241, 1), (257, 1), (361, 2), (481, 2), (721, 3)])
+def test_long_video_is_split_in_valid_segments(frames, expected):
+    count, length = engine.segment_plan(frames, 257, 8)
+    assert count == expected and length <= 257 and (length - 1) % 8 == 0
+    if count > 1:
+        assert length + (count - 1) * (length - engine.OVERLAP) >= frames
+    assert engine.segment_plan(frames, None, 8) == (1, frames)
+
+
+def test_long_video_continues_from_the_last_frames(monkeypatch):
+    calls = []
+
+    class Pipe:
+        def __call__(self, generator, **kw):
+            engine.StepBar([1, 2])
+            start = 100 * len(calls)
+            calls.append(kw)
+            return SimpleNamespace(frames=[list(range(start, start + kw["num_frames"]))])
+
+    status = []
+    monkeypatch.setattr(engine, "emit_status", lambda phase, **data: status.append((data["step"], data["total"])))
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
+    monkeypatch.setattr(engine, "video_condition", lambda frames: frames)
+    clip = engine.generate_long(Pipe(), {"prompt": "x"}, {"num_frames": 60, "image": "IMG"}, 42, 2, 41).frames[0]
+    assert len(clip) == 60
+    assert calls[0]["image"] == "IMG" and "conditions" not in calls[0]
+    assert "image" not in calls[1] and calls[1]["conditions"] == [list(range(24, 41))]
+    assert clip[41] == 117  # Os quadros repetidos não aparecem duas vezes.
+    assert status == [(0, 4), (2, 4)] and engine.StepBar.part == (0, 1)
+
+
+def test_drop_other_models_frees_shared_files(tmp_path, monkeypatch):
+    shared = tmp_path / "blobs" / "ab"
+    shared.mkdir(parents=True)
+    for name in ("mine", "other"):
+        (shared / name).write_bytes(b"x" * 50)
+        (tmp_path / f"models--{name}" / "blobs").mkdir(parents=True)
+        (tmp_path / f"models--{name}" / "blobs" / "link").write_bytes(b"")
+    # Links simbólicos exigem privilégio no Windows: simula os dois.
+    real = Path.resolve
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "link")
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: shared / self.parent.parent.name[8:]
+                        if self.name == "link" else real(self, *a, **k))
+    engine.drop_other_models(tmp_path, {"models--mine"})
+    assert (shared / "mine").is_file() and not (shared / "other").exists()
+    assert (tmp_path / "models--mine").is_dir() and not (tmp_path / "models--other").exists()
+
+
+@pytest.mark.parametrize("model_id", [m for m, v in _catalog().items() if v["category"] == "Vídeo"])
+def test_every_offered_duration_is_accepted(model_id):
+    from aihub.media import frames_for, parameters
+
+    model = _catalog()[model_id]
+    fps, seconds = model["defaults"]["fps"], model["durations"]
+    assert seconds == sorted(seconds)
+    for value in seconds:
+        frames = frames_for(model, value, fps)
+        assert parameters(model, {"frames": frames})["frames"] == frames and abs(frames / fps - value) < .5
+    assert model["defaults"]["frames"] in [frames_for(model, s, fps) for s in seconds]
+    with pytest.raises(ValueError):
+        parameters(model, {"frames": frames_for(model, seconds[-1], fps) + 8})
+
+
+@pytest.mark.parametrize("side,blocks", [(1024, []), (2048, ["tiling"])])
+def test_images_are_decoded_whole_when_they_fit(monkeypatch, side, blocks):
+    """Decodificar em blocos deixava emendas verticais no fundo das imagens."""
+    monkeypatch.setitem(sys.modules, "torch", _oom_torch())
+    monkeypatch.setattr(engine, "available_ram", lambda: None)
+    events = []
+
+    class Pipe:
+        vae = SimpleNamespace(enable_tiling=lambda: events.append("tiling"))
+        components = {}
+
+        @classmethod
+        def from_pretrained(cls, folder, **kw):
+            return cls()
+
+        def set_progress_bar_config(self, **k):
+            pass
+
+        def enable_model_cpu_offload(self):
+            pass
+
+        def __call__(self, **kwargs):
+            return "imagem"
+
+    params = {"steps": 8, "cfg": 1, "width": side, "height": side, "seed": 1}
+    engine.generate_generic(Pipe, "folder", "QwenImage21Pipeline", "bf16", {}, 80,
+                            {"model": {"id": "m", "category": "Imagem"}, "params": params, "prompt": "mar"})
+    assert events == blocks
+
+
+def test_ltx23_uses_encoded_text_and_returns_sound(monkeypatch):
+    model = _catalog()["Lightricks/LTX-2.3"]
+    assert model["audio"] and model["transformer_file"]["sha256"] and not model.get("gated")
+    torch = _oom_torch()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(engine, "available_ram", lambda: 40 * 1024**3)
+    monkeypatch.setattr(engine, "loaded_bytes", lambda folder: 8 * 1024**3)
+    monkeypatch.setattr(engine, "encoded_text", lambda job: {"prompt_embeds": "E", "prompt_attention_mask": "M"})
+    monkeypatch.setattr(engine, "quantized_ltx2", lambda *a: {"transformer": "gguf", "text_encoder": None})
+    monkeypatch.setattr(engine, "audio_arguments", lambda: {"num_inference_steps": 8, "guidance_scale": 1.0})
+    calls = {}
+
+    class Pipe:
+        vae = SimpleNamespace(enable_tiling=lambda: None)
+        vocoder = SimpleNamespace(config=SimpleNamespace(output_sampling_rate=48000))
+        components = {}
+
+        @classmethod
+        def from_pretrained(cls, folder, **kw):
+            calls["load"] = kw
+            return cls()
+
+        def enable_model_cpu_offload(self):
+            pass
+
+        def __call__(self, **kw):
+            calls["run"] = kw
+            return SimpleNamespace(frames=[["q"]], audio=["som"])
+
+    params = {**model["defaults"], "frames": 121}
+    out, _, degraded = engine.generate_generic(Pipe, "folder", "LTX2Pipeline", "fp16", {}, 20,
+                                               {"model": model, "params": params, "prompt": "mar", "source": ""})
+    run = calls["run"]
+    assert run["prompt_embeds"] == "E" and "prompt" not in run and run["num_frames"] == 121 and run["frame_rate"] == 24
+    assert calls["load"]["text_encoder"] is None and calls["load"]["dtype"] == torch.bfloat16
+    assert out.sample_rate == 48000 and not degraded
+
+
+def test_text_process_error_reaches_the_user(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
+    code = "import sys; sys.stdin.read(); print('STUDIO_PROGRESS:{}'); print('STUDIO_MEDIA:{\"error\": \"memory\"}')"
+    job = {"model": {"id": "m"}, "prompt": "mar", "timeout": 5, "source": code}
+    with pytest.raises(engine.Failure) as caught:
+        engine.encoded_text(job)
+    assert caught.value.report["error"] == "memory"
+
+
+def test_quiet_sound_gets_louder_without_clipping():
+    class Wave(float):
+        abs = max = lambda self: self
+
+        def __mul__(self, gain):
+            return Wave(float(self) * gain)
+
+    assert engine.louder(Wave(.1)) == pytest.approx(.4)
+    assert engine.louder(Wave(.6)) == pytest.approx(.9)
+    assert engine.louder(Wave(.95)) == .95 and engine.louder(Wave(0)) == 0

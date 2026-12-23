@@ -31,9 +31,11 @@
 
 O Studio mantém o histórico privado e as propostas em SQLite na memória do processo. Cada janela usa um identificador aleatório. O descarte é solicitado ao sair da página e a memória é liberada quando o servidor termina. Em caso de falha do navegador com servidor independente, encerre também o servidor. Ao salvar, o Studio copia a conversa para o banco persistente. Ações que gravam arquivos, executam comandos ou clonam repositórios exigem salvar primeiro.
 
-A inferência pode enviar o pedido e trechos do projeto para a máquina selecionada. A contabilidade de sessão continua ativa. O modo privado não oferece apagamento forense do sistema operacional, do provedor de inferência, de capturas de tela ou da área de transferência.
+A inferência pode enviar o pedido e trechos do projeto para a máquina selecionada. A contabilidade de sessão continua ativa. Imagens e vídeos gravam só o benchmark local descrito na seção 6. O modo privado não oferece apagamento forense do sistema operacional, do provedor de inferência, de capturas de tela ou da área de transferência.
 
 ## 6. Geração de mídia
+
+**Benchmark local.** Cada imagem ou vídeo concluído grava data (só o dia), GPU, RAM, modelo, resolução, duração do vídeo, tempo de geração e, se a pessoa quiser, uma nota de 1 a 10. Nada mais entra: nem pedido, nem conversa, nem o arquivo gerado, nem um identificador da conversa. Conversas privadas geram o mesmo registro, sem indicação de que vieram de uma conversa privada. Os dados ficam no banco local e em `state/logs/benchmark-midia.json`, não são enviados e saem junto com o histórico local quando ele é apagado.
 
 Apenas modelos cadastrados podem ser iniciados. O supervisor envia a descrição e os ajustes numéricos ao processo do Diffusers na VM selecionada. O código é fixo e os dados são serializados. O processo de mídia não recebe a árvore de arquivos do projeto. Não são importados fluxos ou scripts fornecidos pelo usuário. A execução usa o CLI oficial na sessão existente, sem criar um endpoint remoto.
 
@@ -48,7 +50,7 @@ O Colab CLI mantém seu próprio histórico de execução. O Studio isola esse h
 - **TLS:** certificado EC P-256 autoassinado gerado no PC (`state/mobile`, ACL do usuário). O app fixa a impressão digital SHA-256 no pareamento e recusa qualquer outro certificado depois.
 - **Pareamento:** código de 10 caracteres (alfabeto Crockford, ~50 bits), uso único, 180 s, bloqueio após 5 tentativas erradas. O app não envia o código: envia `HMAC-SHA256(código, "slt-pair-v1|" + impressão digital vista na mesma conexão TLS)`. Um intermediário com outro certificado produz uma prova diferente e é recusado.
 - **Credencial:** token aleatório de 256 bits por aparelho; o PC guarda só o SHA-256 e compara em tempo constante. No celular, o token fica cifrado com AES-GCM por chave não exportável do Android Keystore. Revogação individual no PC; desparear apaga a chave no celular.
-- **Gasto:** iniciar sessão exige um plano calculado pelo PC há menos de 5 minutos, de uso único, viável e confirmado pelo usuário no app. O cache do Drive pode ser escolhido no celular, mas o consentimento continua no navegador do PC.
+- **Gasto:** iniciar sessão exige um plano calculado pelo PC há menos de 5 minutos, de uso único, viável e confirmado pelo usuário no app.
 - **App:** WebView com páginas locais, CSP sem `connect-src`, navegação externa bloqueada, sem JavaScript remoto. A rede com o PC passa pela ponte Java, que só aceita caminhos `/m/` e IPv4 privado. A sincronização (seção 9) fala só com `oauth2.googleapis.com`, `openidconnect.googleapis.com` e `www.googleapis.com` por HTTPS, e o Sobre consulta só `https://softwares.smellsliketech.com.br/api/releases/slt-studio-android` (sem seguir redirecionamentos) e abre a página do portal no navegador. `allowBackup=false` e tráfego em texto claro proibido. Única permissão: `INTERNET`.
 - **Limites:** quem estiver na mesma rede pode ver que a porta está aberta e tentar códigos durante uma janela de pareamento. Use a ponte em redes confiáveis e desligue quando não precisar.
 

@@ -1,5 +1,45 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Studio 1.6.0 · Modelos de mídia testados, vídeo com som e duração · 23/12/2026
+
+A versão revisa o catálogo de imagem e vídeo com gerações reais nas GPUs L4 e T4 com RAM alta, troca os ajustes que faziam os modelos falhar e acrescenta duração, nota e vídeo com som.
+
+**Por que os modelos falhavam**
+
+- **Memória recusada sem motivo.** O Studio somava o tamanho dos arquivos em FP32 e contava duas vezes os pesos publicados em duas pastas. Agora lê o cabeçalho de cada arquivo e calcula o uso em 16 bits.
+- **Pedido ignorado.** Vários modelos só entendem inglês. A própria VM traduz o pedido na CPU, sem enviar o texto a outro serviço, e o texto entre aspas chega intacto.
+- **Ajustes errados.** Passos, orientação e quadros seguem agora os valores do fabricante de cada modelo.
+- **Disco cheio.** O cache novo do Hugging Face guarda os pesos numa pasta comum. A troca de modelo passou a liberar essa pasta e a contar os bytes dela no andamento.
+- **Emendas verticais nas imagens.** A decodificação em blocos ficou restrita a vídeo, a imagens grandes e à segunda tentativa por falta de memória.
+
+**Novidades**
+
+- **Vídeo com som.** O LTX-2.3 gera imagem, ambiente, efeitos e fala no mesmo pedido, na L4. O codificador de texto roda em processo separado e devolve a RAM antes da geração.
+- **Duração no chat.** Cada modelo de vídeo mostra as durações que consegue gerar e o tempo estimado na GPU ligada, no PC e no celular.
+- **Benchmark no catálogo e nota de 1 a 10.** O registro local guarda só dia, GPU, RAM, modelo, resolução, duração, tempo e nota.
+- **Modelos novos.** LTX-2.3, LTX 13B, Wan 2.2 5B Turbo, Wan 2.2 Rapid 14B e Qwen-Image 2.1 Turbo. O FLUX.1 Schnell passou a usar um espelho aberto com arquivos de SHA-256 idêntico e deixou de pedir token.
+- **Modelos avaliados e deixados de fora.** Wan 2.1 1.3B e SANA-Video, lentos ou fracos nos testes.
+- **Cache de pesos no Google Drive removido.** Na L4, o Hugging Face entregou de 362 a 381 MB/s e o Drive, de 67 a 98 MB/s na primeira leitura.
+- **Uso dos vídeos.** O catálogo, o aplicativo e o README avisam que os vídeos são para uso não comercial, mostram a licença de cada modelo e dizem que o uso fora dela é por conta e risco de quem usa.
+
+**Medições na L4 (pelo mesmo motor do Studio, pedidos em português)**
+
+| Modelo | Saída | Tempo |
+|---|---|---|
+| LTX-2.3 com som | 5 s, 512 × 768 | cerca de 4 min |
+| LTX-2.3 com som | 10 s, 512 × 768 | 283 s |
+| LTX 13B | 10 s e 15 s | 358 s e 506 s |
+| Qwen-Image 2.1 Turbo | 1024 × 1024, com e sem referência | 134 s |
+| FLUX.1 Schnell, sem token | 1024 × 1024 | 84 a 139 s |
+
+Os tempos incluem carregar o modelo e não incluem o download. A fala em português do LTX-2.3 foi conferida por transcrição automática. O volume medido ficou entre -10,8 e -14,3 LUFS, sem picos acima de 0 dB.
+
+**Leitor de texto do LTX-2.3.** Vem do repositório da Lightricks em 16 bits, com 24,4 GB em vez de 48,8 GB. Foram comparados trechos de 160 partes sorteadas: 159 são idênticas às do pacote original e uma ficou sem resposta da rede. A configuração carregada é equivalente. Na T4 com RAM alta ele baixou e codificou o pedido com pesos reais. A geração seguinte parou por falta de VRAM, mesmo com 65 quadros: o LTX-2.3 precisa da L4 ou maior. Os vídeos da L4 foram gerados com a cópia convertida do pacote original; a geração completa na L4 com o novo repositório está pendente.
+
+**Testes sem GPU.** Bateria completa de Python e 13 testes de JavaScript aprovados.
+
+**Pendente.** Qwen-Image e Wan 2.2 A14B exigem A100 e não foram testados. O LTX-2.3 está limitado a 10 segundos porque durações maiores não foram testadas. FLUX.1 Dev exige aceite de termos. O APK 1.6.0 ainda não foi testado em celular físico.
+
 ## Studio 1.5.1 · Rolagem da lista de modelos · 22/12/2026
 
 Na 1.5.0, a lista de modelos do PC crescia além da própria janela. A roda do mouse não alcançava os últimos modelos e o painel de detalhes saía da vista. Agora só a lista rola e os detalhes ficam visíveis. A medição no WebView2, em janelas larga e estreita, reproduziu o problema na 1.5.0 e confirmou a correção. O app Android não tinha o defeito e recebe apenas a nova versão.

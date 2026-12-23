@@ -11,7 +11,7 @@ from tests.integration.test_conversations import ROOT, studio  # noqa: F401
 from tests.integration.test_media import mock_engine
 
 TOKEN = "hf_" + "A1b2C3d4E5" * 4
-SCHNELL = "black-forest-labs/FLUX.1-schnell"
+GATED = "black-forest-labs/FLUX.1-dev"
 
 
 def fake_hub(monkeypatch, *, whoami=200, auth=200, fail=False):
@@ -47,29 +47,29 @@ def test_access_states(tmp_path, monkeypatch, status, state):
     from types import SimpleNamespace
     settings = SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path))
     fake_hub(monkeypatch, auth=status)
-    assert hf_access.check_access(settings, SCHNELL) == "no_auth"
+    assert hf_access.check_access(settings, GATED) == "no_auth"
     hf_access.save_token(settings, TOKEN)
-    assert hf_access.check_access(settings, SCHNELL) == state
+    assert hf_access.check_access(settings, GATED) == state
     assert hf_access.check_access(settings, "../etc") == "not_found"
 
 
 def test_endpoints_never_return_token(studio, monkeypatch):  # noqa: F811
     client, sup = studio
     calls = fake_hub(monkeypatch, auth=403)
-    st = client.get("/api/hf/status", params={"model_id": SCHNELL}).json()
+    st = client.get("/api/hf/status", params={"model_id": GATED}).json()
     assert st["gated"] and st["state"] == "no_auth" and not st["token"]
     assert client.get("/api/hf/status", params={"model_id": "stabilityai/stable-diffusion-xl-base-1.0"}).json() == {"gated": False}
     assert client.post("/api/hf/token", json={"token": "hf_curto_demais"}).status_code in (400, 422)
     r = client.post("/api/hf/token", json={"token": TOKEN})
     assert r.status_code == 200 and TOKEN not in r.text
-    st = client.get("/api/hf/status", params={"model_id": SCHNELL}).json()
+    st = client.get("/api/hf/status", params={"model_id": GATED}).json()
     assert st["state"] == "license_pending" and st["token"] and TOKEN not in json.dumps(st)
-    assert any(c.endswith(f"/api/models/{SCHNELL}/auth-check") for c in calls)
+    assert any(c.endswith(f"/api/models/{GATED}/auth-check") for c in calls)
     assert TOKEN not in json.dumps(sup.storage.list_events(limit=50))
     opened = []
     monkeypatch.setattr(sup, "_open_browser", lambda url: opened.append(url) or True)
-    assert client.post("/api/hf/open", params={"model_id": SCHNELL, "target": "tokens"}).status_code == 200
-    assert client.post("/api/hf/open", params={"model_id": SCHNELL, "target": "x"}).status_code == 400
+    assert client.post("/api/hf/open", params={"model_id": GATED, "target": "tokens"}).status_code == 200
+    assert client.post("/api/hf/open", params={"model_id": GATED, "target": "x"}).status_code == 400
     assert client.post("/api/hf/open", params={"model_id": "nada"}).status_code == 404
     assert opened == [hf_access.TOKENS_PAGE]
     assert client.delete("/api/hf/token").json()["removed"]
@@ -97,20 +97,21 @@ def test_gated_session_blocked_before_allocation(studio, monkeypatch, auth):  # 
     fake_hub(monkeypatch, auth=auth or 200)
     if auth:
         hf_access.save_token(sup.settings, TOKEN)
-    res = sup.start_session(profile_name="economico", gpu="T4", model_id=SCHNELL,
+    res = sup.start_session(profile_name="economico", gpu="L4", model_id=GATED,
                             is_first_smoke=True, explicit_human_approval=True)
     assert not res["ok"] and "Nada foi alocado" in res["error"] and not created
 
 
 def test_gated_token_only_in_prepare_job(studio, monkeypatch):  # noqa: F811
     client, sup = studio
+    sup.media[GATED]["min_free_vram_gib"] = 14  # A máquina simulada é uma T4.
     fake_hub(monkeypatch)
     hf_access.save_token(sup.settings, TOKEN)
     jobs, _ = mock_engine(sup, monkeypatch)
-    assert client.post(ROOT + "remote/switch-model", json={"model_id": SCHNELL}).status_code == 200
+    assert client.post(ROOT + "remote/switch-model", json={"model_id": GATED}).status_code == 200
     assert jobs[-1]["hf_token"] == TOKEN and "prompt" not in jobs[-1]
     tid = client.post(ROOT + "threads", json={"workspace": "", "private": False}).json()["id"]
-    body = dict(thread_id=tid, workspace="", message="um farol", media={"model_id": SCHNELL, "params": {}})
+    body = dict(thread_id=tid, workspace="", message="um farol", media={"model_id": GATED, "params": {}})
     assert client.post(ROOT + "chat-async", json=body).status_code == 202
     from tests.integration.test_media import wait_for_media
     wait_for_media(client, tid)
@@ -120,5 +121,5 @@ def test_gated_token_only_in_prepare_job(studio, monkeypatch):  # noqa: F811
 def test_gated_switch_blocked_without_access(studio, monkeypatch):  # noqa: F811
     client, sup = studio
     jobs, _ = mock_engine(sup, monkeypatch)
-    r = client.post(ROOT + "remote/switch-model", json={"model_id": SCHNELL})
+    r = client.post(ROOT + "remote/switch-model", json={"model_id": GATED})
     assert r.status_code == 400 and "Hugging Face" in r.json()["error"] and not jobs

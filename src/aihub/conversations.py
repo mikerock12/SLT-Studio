@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from aihub.agents.registry import validate_workspace_path
-from aihub import content_guard, media as multimedia, preferences, progress as stages
+from aihub import benchmarks, content_guard, media as multimedia, preferences, progress as stages
 from aihub.settings import sanitize_text
 from aihub.storage import SCHEMA_MIGRATIONS, to_utc_iso
 
@@ -350,6 +350,17 @@ class Conversations:
                 raise KeyError("Arquivo indisponível.")
             return row[0], json.loads(row[1])["media"]
 
+    def rate_media(self, thread_id, message_id, score):
+        """Nota de 1 a 10 para a mídia gerada. Só o registro de tempo recebe a nota."""
+        with self._db(thread_id) as db:
+            row = db.execute("SELECT metrics_json FROM studio_messages WHERE thread_id=? AND id=?",
+                             (thread_id, message_id)).fetchone()
+        benchmark = json.loads(row[0] or "{}").get("benchmark") if row else None
+        if not benchmark:
+            raise KeyError("Este resultado não tem registro de tempo.")
+        benchmarks.rate(self.supervisor.storage, benchmark, score)
+        return benchmarks.lookup(self.supervisor.storage, benchmark)
+
     def get_thread_detail(self, thread_id):
         with self._lock, self._db(thread_id) as db:
             progress = self.get_chat_progress(thread_id)
@@ -365,5 +376,8 @@ class Conversations:
             msg["tool_events"] = json.loads(msg.pop("tool_events_json") or "[]")
             msg["actions"] = [acts[k] for k in json.loads(msg.pop("pending_actions_json") or "[]") if k in acts]
             msg["metrics"] = json.loads(msg.pop("metrics_json") or "{}")
+            if msg["metrics"].get("benchmark"):
+                # A conversa guarda só o número do registro. Tempo e nota vêm do benchmark local.
+                msg["metrics"]["benchmark"] = benchmarks.lookup(self.supervisor.storage, msg["metrics"]["benchmark"])
             messages.append(msg)
         return {"thread": dict(thr), "messages": messages, "progress": progress}

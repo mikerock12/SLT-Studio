@@ -36,7 +36,19 @@ from aihub import content_guard, engines, hf_access, media as multimedia, prefer
 from aihub.storage import HubStorage, format_local_time, to_utc_iso, utc_now
 
 
-GPU_VRAM = {"T4": 15.0, "L4": 22.5, "G4": 24.0, "A100": 40.0, "H100": 80.0}
+GPU_VRAM = {"T4": 15.0, "L4": 22.5, "G4": 95.0, "A100": 40.0, "H100": 80.0}
+# RAM típica da VM, em GiB: padrão e com a opção High-RAM. Espelha MACHINES em web/shared.js.
+GPU_RAM = {"T4": (12.7, 51.0), "L4": (53.0, 53.0), "G4": (176.0, 176.0), "A100": (83.5, 167.0), "H100": (234.0, 234.0)}
+
+
+def ram_problem(item: dict[str, Any], gpu: str, high_mem: bool) -> str:
+    """Motivo pelo qual os pesos não cabem na RAM da máquina, ou texto vazio."""
+    need, (standard, high) = item.get("min_ram_gib") or 0, GPU_RAM.get(gpu, GPU_RAM["T4"])
+    if need <= (high if high_mem else standard):
+        return ""
+    if not high_mem and need <= high:
+        return f"{item['name']} precisa de {need} GiB de RAM. Escolha High-RAM na memória da máquina {gpu}."
+    return f"{item['name']} precisa de {need} GiB de RAM, mais do que a máquina {gpu} oferece. Escolha outra GPU."
 
 
 class HubSupervisor:
@@ -70,11 +82,6 @@ class HubSupervisor:
         self._active_inferences = 0
 
         self._progress_lock = threading.Lock()
-        self._drive_confirmed = threading.Event()
-        self._drive_url: tuple[str, str] | None = None
-        self._drive_decision = threading.Event()
-        self._drive_decision_attempt: str | None = None
-        self._drive_choice = "skip"
         self._cancel_requested = threading.Event()
         self._conn_started_monotonic: float | None = None
         self._vm_signal_monotonic: float | None = None
@@ -251,34 +258,6 @@ class HubSupervisor:
                               detail=f"Iniciando a troca para {model_id}…", eta_seconds=None,
                               bytes_done=0, bytes_total=0, extra={"model_id": model_id, "machine": None})
 
-    def confirm_drive(self, attempt: str) -> bool:
-        with self._progress_lock:
-            if not attempt or self._conn_progress.get("drive_pending") != attempt or self._drive_confirmed.is_set():
-                return False
-            self._drive_confirmed.set()
-            return True
-
-    def wait_drive_confirmation(self, timeout: float, url: str = "") -> bool:
-        attempt = uuid.uuid4().hex[:16]
-        self._drive_confirmed.clear()
-        with self._progress_lock:
-            self._drive_url = (attempt, url) if url else None
-        self._update_progress(extra={"drive_pending": attempt, "drive_link_ready": bool(url), "drive_failed": None},
-                              detail="Autorize o Drive no navegador com a conta do Colab. Depois clique em Já autorizei.")
-        if url:
-            self._open_browser(url)
-        deadline = time.monotonic() + timeout
-        try:
-            while time.monotonic() < deadline and not self._cancel_requested.is_set():
-                if self._drive_confirmed.wait(0.25):
-                    return True
-            return False
-        finally:
-            with self._progress_lock:
-                self._drive_url = None
-            self._update_progress(extra={"drive_pending": None, "drive_link_ready": False},
-                                  detail="Verificando a montagem do Drive…")
-
     @staticmethod
     def _open_browser(url: str) -> bool:
         import webbrowser
@@ -287,50 +266,9 @@ class HubSupervisor:
         except Exception:
             return False
 
-    def drive_link(self, attempt: str) -> str | None:
-        with self._progress_lock:
-            current = self._drive_url
-            if not attempt or not current or current[0] != attempt:
-                return None
-            return current[1]
-
-    def open_drive_link(self, attempt: str) -> bool:
-        url = self.drive_link(attempt)
-        return bool(url) and self._open_browser(url)
-
-    def decide_drive(self, attempt: str, choice: str) -> bool:
-        with self._progress_lock:
-            if choice not in {"retry", "skip"} or not attempt or self._drive_decision_attempt != attempt:
-                return False
-            self._drive_choice = choice
-            self._drive_decision.set()
-            return True
-
-    def wait_drive_decision(self, reason: str, timeout: float = 120.0) -> str:
-        """Pergunta se deve tentar o Drive de novo ou seguir sem cache. Sem resposta, segue sem cache."""
-        attempt = uuid.uuid4().hex[:16]
-        self._drive_decision.clear()
-        with self._progress_lock:
-            self._drive_decision_attempt = attempt
-            self._drive_choice = "skip"
-        self._update_progress(extra={"drive_failed": {"attempt": attempt, "reason": reason}},
-                              detail=reason)
-        deadline = time.monotonic() + timeout
-        try:
-            while time.monotonic() < deadline and not self._cancel_requested.is_set():
-                if self._drive_decision.wait(0.25):
-                    break
-            with self._progress_lock:
-                return self._drive_choice
-        finally:
-            with self._progress_lock:
-                self._drive_decision_attempt = None
-            self._update_progress(extra={"drive_failed": None})
-
     def start_session_async(
         self,
         *,
-        drive_cache: bool = False,
         profile_name: str | None = None,
         gpu: str | None = None,
         model_id: str | None = None,
@@ -361,7 +299,6 @@ class HubSupervisor:
 
         def _worker() -> None:
             res = self.start_session(
-                drive_cache=drive_cache,
                 profile_name=profile_name,
                 gpu=gpu,
                 model_id=model_id,
@@ -640,6 +577,7 @@ class HubSupervisor:
         model_id: str | None = None,
         duration_minutes: int = 60,
         is_first_smoke: bool = False,
+        high_mem: bool = False,
     ) -> dict[str, Any]:
         """Simula sessão e valida compatibilidade modelo × VRAM sem alocar GPU."""
         prof_key = profile_name or self.settings.colab.default_profile
@@ -675,6 +613,10 @@ class HubSupervisor:
             model_compatible = item["min_free_vram_gib"] <= approx_gpu_vram_gib
             if not model_compatible:
                 model_notes.append(f"Escolha uma GPU com pelo menos {item['min_free_vram_gib']} GiB livres.")
+            problem = ram_problem(item, chosen_gpu, high_mem)
+            if problem:
+                model_compatible = False
+                model_notes.append(problem)
             if item.get("gated"):
                 model_notes.append("Requer acesso no Hugging Face. O Studio confere token e licença antes de alocar a GPU.")
         elif model_entry:
@@ -780,7 +722,6 @@ class HubSupervisor:
     def start_session(
         self,
         *,
-        drive_cache: bool = False,
         profile_name: str | None = None,
         gpu: str | None = None,
         model_id: str | None = None,
@@ -814,6 +755,8 @@ class HubSupervisor:
             return {"ok": False, "error": "Entre na sua conta do Colab (botão Entrar no Colab) antes de conectar."}
         if item and item["min_free_vram_gib"] > GPU_VRAM.get(chosen_gpu, 0):
             return {"ok": False, "error": "Escolha uma GPU com mais VRAM para este modelo."}
+        if item and ram_problem(item, chosen_gpu, high_mem):
+            return {"ok": False, "error": ram_problem(item, chosen_gpu, high_mem)}
         # Modelos gated: confirma token e licença no PC antes de qualquer CCU.
         try:
             hf_access.require_access(self.settings, item)
@@ -966,10 +909,15 @@ class HubSupervisor:
             for g in suggested_gpus:
                 if item and item["min_free_vram_gib"] > GPU_VRAM[g]:
                     continue
+                # Sugere High-RAM quando só ela comporta os pesos.
+                high = bool(item and ram_problem(item, g, False))
+                if high and ram_problem(item, g, True):
+                    continue
                 alternative = chosen_model if item else chat_defaults[g]
                 label = item["name"] if item else alternative
-                alts.append({"gpu": g, "model_id": alternative, "high_mem": False,
-                             "context_length": 16384, "label": f"NVIDIA {g} · RAM padrão · {label}"})
+                alts.append({"gpu": g, "model_id": alternative, "high_mem": high,
+                             "context_length": 16384,
+                             "label": f"NVIDIA {g} · {'High-RAM' if high else 'RAM padrão'} · {label}"})
 
             return {
                 "ok": False,
@@ -1062,7 +1010,7 @@ class HubSupervisor:
                     raise RuntimeError("Não foi possível confirmar VRAM suficiente para este modelo.")
                 self._update_progress(stage="installing_ollama", percent=34, active_step_id="installing_ollama",
                                       detail="Preparando o ambiente de mídia na GPU…")
-                multimedia.prepare(self, session_name, item, initial_lease_expires_iso, drive_cache=drive_cache)
+                multimedia.prepare(self, session_name, item, initial_lease_expires_iso)
                 current = self.storage.get_session(session_name)
                 if not current or current.get("status") != "leased":
                     return {"ok": False, "session_name": session_name, "error": "Sessão encerrada durante a preparação."}

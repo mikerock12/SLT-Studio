@@ -761,8 +761,6 @@ body { display:flex; flex-direction:column; color-scheme:dark; }
   .chat-composer:has(#attachment:not([hidden])) textarea {height:52px;}
 }
 
-.progress-panel:has(#btn-drive-confirm:not(.hidden)) :is(.progress-track,.progress-metrics-row,.progress-steps-grid) {display:none;}
-.progress-panel:has(#btn-drive-confirm:not(.hidden)) .row-end {flex-wrap:wrap;}
 
 /* Conta do Colab: estatísticas */
 .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
@@ -807,3 +805,18 @@ body { display:flex; flex-direction:column; color-scheme:dark; }
 @keyframes waiting { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .progress-fill.waiting { animation: none; } }
 @media (max-width: 640px) { .model-popup:not([hidden]) { grid-template: minmax(0, 1.4fr) minmax(0, 1fr) / 1fr; } .model-info { border-left: 0; border-top: 1px solid var(--border); } }
+
+/* Nota de 1 a 10 depois de cada imagem ou vídeo */
+.rating { display: grid; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); white-space: normal; }
+.rating-title { font-size: 13px; }
+.rating-row { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; max-width: 420px; }
+.rating-button { min-height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.rating-button:hover, .rating-button:focus-visible, .rating-button.chosen { border-color: var(--accent); color: var(--accent); }
+.rating-button:disabled { opacity: .5; cursor: default; }
+.rating-note { font-size: 11px; color: var(--muted); }
+.rating-change { border: 0; padding: 0 4px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* Duração do vídeo, no chat */
+.duration { display: grid; gap: 6px; padding: 4px 0 8px; }
+.duration-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.duration-button { min-width: 56px; min-height: 30px; padding: 0 12px; }

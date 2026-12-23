@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import time
-import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,18 +20,6 @@ from aihub.budget import ParsedUsage, parse_colab_usage_output
 from aihub.providers.chat_stream import ChatStream, streaming_body
 from aihub.settings import ALLOWED_COLAB_GPUS, AppSettings, sanitize_text, win_no_window_kwargs
 from aihub.storage import apply_local_user_acl, to_utc_iso, utc_now
-
-_DRIVE_URL_PREFIXES = ("https://accounts.google.com/", "https://colab.research.google.com/")
-
-
-@dataclass(frozen=True)
-class DriveMountResult:
-    ok: bool
-    reason: str
-
-    def __bool__(self) -> bool:
-        return self.ok
-
 
 # Formato oficial de `colab sessions`:
 # [slt-aihub-smoke] m-s-abc123 | Hardware: T4 | Shape: Standard | Variant: GPU
@@ -103,95 +90,6 @@ class ColabBackend:
             "--auth",
             self.settings.colab.auth_provider,
         ]
-
-    def _drive_cmd(self, scratch: str, name: str) -> list[str]:
-        python = self.settings.storage.uv_tool_dir / "google-colab-cli" / "Scripts" / "python.exe"
-        if not python.is_file():
-            raise RuntimeError("Repare a instalação do Colab CLI pelo instalador do Studio.")
-        return [
-            str(python), "-I", "-X", "utf8", "-u", str(Path(__file__).with_name("drive_cli.py")),
-            scratch, *self._base_cmd()[1:], "drivemount", "-s", name,
-        ]
-
-    def restart_kernel(self, session_name: str) -> bool:
-        """Reinicia só o kernel da sessão existente (`colab restart-kernel`). Nunca cria VM.
-
-        Uma célula `drive.mount()` abandonada fica esperando a autorização dentro do kernel
-        e prende todas as execuções seguintes; reiniciar o kernel a encerra.
-        """
-        try:
-            proc = self.run_cli(["restart-kernel", "-s", session_name], timeout=90.0)
-        except subprocess.TimeoutExpired:
-            return False
-        return proc.returncode == 0
-
-    def mount_drive(self, name: str, timeout: float, confirm: Callable[[float, str], bool]) -> "DriveMountResult":
-        """Mantém stdin aberto até a confirmação humana solicitada pelo CLI no Windows.
-
-        O link de consentimento fica só em memória e é entregue ao callback `confirm`.
-        """
-        deadline = time.monotonic() + timeout
-        prompt = threading.Event()
-        state: dict[str, Any] = {"url": "", "fail": None, "propagated": False}
-        with tempfile.TemporaryDirectory(dir=self.settings.storage.state_dir) as scratch:
-            # Herde o ambiente normal do Windows inclusive ao abrir o navegador.
-            with subprocess.Popen(
-                self._drive_cmd(scratch, name),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                **win_no_window_kwargs(),
-            ) as proc:
-                # Não encaminhar nem gravar a saída, que pode conter URLs de consentimento.
-                def drain():
-                    marker = b"Press Enter after you have granted access"
-                    pending = b""
-                    while chunk := proc.stdout.read1(4096):
-                        pending = (pending + chunk)[-65536:]
-                        *lines, pending = pending.split(b"\n")
-                        for raw in lines:
-                            line = raw.strip().decode("utf-8", "replace")
-                            if line.startswith("STUDIO_DRIVE_URL:"):
-                                try:
-                                    uri = base64.urlsafe_b64decode(line.partition(":")[2]).decode()
-                                except Exception:
-                                    continue
-                                if uri.startswith(_DRIVE_URL_PREFIXES):
-                                    state["url"] = uri
-                            elif line.startswith("STUDIO_DRIVE_FAIL:"):
-                                digits = line.partition(":")[2].strip()
-                                state["fail"] = int(digits) if digits.isdigit() else 0
-                            elif "Credentials propagated" in line:
-                                state["propagated"] = True
-                        if marker in pending:
-                            prompt.set()
-                            pending = b""
-
-                reader = threading.Thread(target=drain, daemon=True)
-                reader.start()
-                answered = False
-                try:
-                    while proc.poll() is None:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise TimeoutError("Tempo esgotado ao montar o Google Drive.")
-                        if not answered and prompt.wait(0.2):
-                            if remaining <= 10 or not confirm(remaining - 10, state["url"]):
-                                raise TimeoutError("Confirmação do Google Drive cancelada ou expirada.")
-                            proc.stdin.write(b"\n")
-                            proc.stdin.flush()
-                            answered = True
-                        elif answered:
-                            time.sleep(0.2)
-                    reader.join(timeout=3)
-                    if state["fail"] is not None:
-                        return DriveMountResult(False, f"propagation_failed:{state['fail']}")
-                    if proc.returncode != 0:
-                        return DriveMountResult(False, "cli_exit")
-                    return DriveMountResult(True, "ok")
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait(timeout=10)
-                    reader.join(timeout=3)
 
     def run_cli(
         self,

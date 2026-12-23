@@ -9,8 +9,8 @@
     "download_size_gb": 32.83,
     "min_free_vram_gib": 12,
     "quantization": "BF16 ou FP16 por etapas",
-    "tested_state": "Texto para imagem validado na Tesla T4 · 1024 × 1024",
-    "note": "Nove passos por padrão. Aceita imagem de referência.",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 1024 × 1024",
+    "note": "Nove passos. Fotos naturais e texto correto; em português pode ignorar detalhes. Aceita imagem de referência.",
     "defaults": {
       "steps": 9,
       "cfg": 0,
@@ -23,7 +23,28 @@
       "pipeline": "ZImageImg2ImgPipeline",
       "strength": true,
       "first_frame": false
-    }
+    },
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 175,
+        "width": 1024,
+        "height": 1024,
+        "steps": 9,
+        "ccu": 0.13,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 173,
+        "width": 1024,
+        "height": 1024,
+        "steps": 9,
+        "ccu": 0.1,
+        "runs": 3
+      }
+    ],
+    "commercial_use": "Permitido pela licença"
   },
   {
     "id": "black-forest-labs/FLUX.2-klein-4B",
@@ -34,9 +55,10 @@
     "license": "Apache-2.0",
     "download_size_gb": 15.96,
     "min_free_vram_gib": 13,
+    "min_ram_gib": 18,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Versão destilada, quatro passos.",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 1024 × 1024",
+    "note": "Quatro passos. O mais fiel ao pedido nos testes, inclusive em terror. Pode errar letras em textos.",
     "defaults": {
       "steps": 4,
       "cfg": 1,
@@ -49,7 +71,67 @@
       "pipeline": "Flux2KleinPipeline",
       "strength": false,
       "first_frame": false
-    }
+    },
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 96,
+        "width": 1024,
+        "height": 1024,
+        "steps": 4,
+        "ccu": 0.07,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 61,
+        "width": 1024,
+        "height": 1024,
+        "steps": 4,
+        "ccu": 0.04,
+        "runs": 3
+      }
+    ],
+    "commercial_use": "Permitido pela licença"
+  },
+  {
+    "id": "Qwen/Qwen-Image-2.1-Turbo",
+    "name": "Qwen-Image 2.1 Turbo",
+    "category": "Imagem",
+    "official_source": "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo",
+    "revision_digest": "fc13ba1986fcb905854dc8de2f52eee395f49b5b",
+    "license": "Qwen Research",
+    "download_size_gb": 33.12,
+    "min_free_vram_gib": 18,
+    "min_ram_gib": 34,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Testado na L4 · 1024 × 1024 · com e sem referência",
+    "note": "Oito passos fixos. Fotos muito naturais. Aceita imagem de referência. Uso em pesquisa.",
+    "defaults": {
+      "steps": 8,
+      "cfg": 1,
+      "width": 1024,
+      "height": 1024,
+      "seed": 42
+    },
+    "pipeline": "QwenImage21Pipeline",
+    "reference": {
+      "pipeline": "QwenImage21Pipeline",
+      "strength": false,
+      "first_frame": false
+    },
+    "commercial_use": "Não permitido: licença de pesquisa",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 134,
+        "width": 1024,
+        "height": 1024,
+        "steps": 8,
+        "ccu": 0.1,
+        "runs": 3
+      }
+    ]
   },
   {
     "id": "Qwen/Qwen-Image-2.1",
@@ -60,9 +142,10 @@
     "license": "Qwen Research",
     "download_size_gb": 33.12,
     "min_free_vram_gib": 18,
+    "min_ram_gib": 34,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Uso em pesquisa. Geração por descrição.",
+    "tested_state": "Testado na L4 · 1024 × 1024",
+    "note": "Uso em pesquisa. Lento: o 2.1 Turbo entrega resultado parecido em bem menos tempo.",
     "defaults": {
       "steps": 40,
       "cfg": 4,
@@ -75,7 +158,19 @@
       "pipeline": "QwenImage21Pipeline",
       "strength": false,
       "first_frame": false
-    }
+    },
+    "commercial_use": "Não permitido: licença de pesquisa",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 274,
+        "width": 1024,
+        "height": 1024,
+        "steps": 40,
+        "ccu": 0.21,
+        "runs": 1
+      }
+    ]
   },
   {
     "id": "black-forest-labs/FLUX.1-dev",
@@ -86,8 +181,9 @@
     "license": "FLUX.1 Dev Non-Commercial",
     "download_size_gb": 33.74,
     "min_free_vram_gib": 16,
+    "min_ram_gib": 35,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
+    "tested_state": "Não testado: exige aceitar os termos no Hugging Face",
     "note": "Requer acesso autorizado ao modelo no Hugging Face.",
     "defaults": {
       "steps": 28,
@@ -102,20 +198,23 @@
       "pipeline": "FluxImg2ImgPipeline",
       "strength": true,
       "first_frame": false
-    }
+    },
+    "prompt_language": "en",
+    "commercial_use": "Não permitido sem licença paga do autor"
   },
   {
     "id": "black-forest-labs/FLUX.1-schnell",
     "name": "FLUX.1 Schnell",
     "category": "Imagem",
     "official_source": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
-    "revision_digest": "169573f54945f633efbe126a40a5676b4228363c",
+    "revision_digest": "9df3faa7ae3b6ddf0b2b69bb78616372897cc65c",
     "license": "Apache-2.0",
     "download_size_gb": 33.72,
     "min_free_vram_gib": 14,
+    "min_ram_gib": 35,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Requer acesso autorizado ao modelo no Hugging Face.",
+    "tested_state": "Testado na L4 · 1024 × 1024",
+    "note": "Quatro passos. Escreve bem textos curtos. Baixado de um espelho aberto com os mesmos arquivos, sem token do Hugging Face.",
     "defaults": {
       "steps": 4,
       "cfg": 1,
@@ -124,12 +223,25 @@
       "seed": 42
     },
     "pipeline": "FluxPipeline",
-    "gated": true,
     "reference": {
       "pipeline": "FluxImg2ImgPipeline",
       "strength": true,
       "first_frame": false
-    }
+    },
+    "prompt_language": "en",
+    "commercial_use": "Permitido pela licença",
+    "repo": "unsloth/FLUX.1-schnell",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 112,
+        "width": 1024,
+        "height": 1024,
+        "steps": 4,
+        "ccu": 0.08,
+        "runs": 2
+      }
+    ]
   },
   {
     "id": "stabilityai/stable-diffusion-xl-base-1.0",
@@ -140,9 +252,10 @@
     "license": "CreativeML Open RAIL++-M",
     "download_size_gb": 7.11,
     "min_free_vram_gib": 8,
+    "min_ram_gib": 9,
     "quantization": "FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "SDXL Base com pesos FP16.",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 1024 × 1024",
+    "note": "SDXL Base. Muitas vezes sai como desenho e ignora detalhes. Para fotos, prefira o klein ou o Juggernaut.",
     "defaults": {
       "steps": 28,
       "cfg": 6.5,
@@ -155,7 +268,29 @@
       "pipeline": "StableDiffusionXLImg2ImgPipeline",
       "strength": true,
       "first_frame": false
-    }
+    },
+    "prompt_language": "en",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 92,
+        "width": 1024,
+        "height": 1024,
+        "steps": 28,
+        "ccu": 0.07,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 57,
+        "width": 1024,
+        "height": 1024,
+        "steps": 28,
+        "ccu": 0.03,
+        "runs": 2
+      }
+    ],
+    "commercial_use": "Permitido, com as restrições de uso da licença"
   },
   {
     "id": "RunDiffusion/Juggernaut-XL-v9",
@@ -166,8 +301,9 @@
     "license": "CreativeML Open RAIL-M",
     "download_size_gb": 6.94,
     "min_free_vram_gib": 8,
+    "min_ram_gib": 9,
     "quantization": "FP16 + offload",
-    "tested_state": "Não testado",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 1024 × 1024",
     "note": "Uncensored. SDXL fotográfico sem filtro de segurança. Sem imagem de referência; o Studio bloqueia pedidos que envolvam menores.",
     "defaults": {
       "steps": 30,
@@ -177,7 +313,29 @@
       "seed": 42
     },
     "pipeline": "StableDiffusionXLPipeline",
-    "adult": true
+    "adult": true,
+    "prompt_language": "en",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 68,
+        "width": 1024,
+        "height": 1024,
+        "steps": 30,
+        "ccu": 0.05,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 59,
+        "width": 1024,
+        "height": 1024,
+        "steps": 30,
+        "ccu": 0.04,
+        "runs": 3
+      }
+    ],
+    "commercial_use": "Com condições: o autor libera uso pessoal e criativo, e serviço pago exige licença"
   },
   {
     "id": "Qwen/Qwen-Image",
@@ -188,8 +346,9 @@
     "license": "Apache-2.0",
     "download_size_gb": 57.7,
     "min_free_vram_gib": 32,
+    "min_ram_gib": 60,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
+    "tested_state": "Não testado: exige A100",
     "note": "Exige bastante RAM e disco.",
     "defaults": {
       "steps": 40,
@@ -203,7 +362,124 @@
       "pipeline": "QwenImageImg2ImgPipeline",
       "strength": true,
       "first_frame": false
+    },
+    "commercial_use": "Permitido pela licença"
+  },
+  {
+    "id": "Lightricks/LTX-2.3",
+    "name": "LTX-2.3 (vídeo com som)",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Lightricks/LTX-2.3",
+    "revision_digest": "432e0d3c2d1769aaa4d295f9243f7062bf6b47ee",
+    "license": "LTX-2 Community",
+    "download_size_gb": 46.8,
+    "min_free_vram_gib": 17,
+    "min_ram_gib": 32,
+    "quantization": "GGUF Q4_K_M + offload",
+    "tested_state": "Testado na L4 · 768 × 512 e 512 × 768 · 5 s de vídeo com som",
+    "note": "Gera a imagem e o som juntos: efeitos, ambiente e fala. Descreva o som no pedido e ponha a fala entre aspas. Aceita 512 × 768 na vertical. A licença pede avisar que o vídeo foi feito por IA.",
+    "defaults": {
+      "steps": 8,
+      "cfg": 1,
+      "width": 768,
+      "height": 512,
+      "seed": 42,
+      "frames": 121,
+      "fps": 24
+    },
+    "pipeline": "LTX2Pipeline",
+    "audio": true,
+    "repo": "diffusers/LTX-2.3-Distilled-Diffusers",
+    "transformer_file": {
+      "repo": "unsloth/LTX-2.3-GGUF",
+      "revision": "96e8ed4925ead3db9ff4d0084f165ef6a74f28d0",
+      "file": "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf",
+      "bytes": 14194441248,
+      "sha256": "5d09efdc0b8ec2054c44a05366cd7c6634ffa333b379b1f8baf018a78974b73d"
+    },
+    "reference": {
+      "pipeline": "LTX2ImageToVideoPipeline",
+      "strength": false,
+      "first_frame": true
+    },
+    "durations": [
+      3,
+      5,
+      10
+    ],
+    "commercial_use": "Permitido até US$ 10 milhões de receita anual",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 242,
+        "clip_seconds": 5,
+        "width": 512,
+        "height": 768,
+        "steps": 8,
+        "ccu": 0.18,
+        "runs": 3
+      },
+      {
+        "gpu": "L4",
+        "seconds": 283,
+        "clip_seconds": 10,
+        "width": 512,
+        "height": 768,
+        "steps": 8,
+        "ccu": 0.21,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "failed": "faltou memória mesmo com o vídeo reduzido"
+      }
+    ],
+    "text_encoder": {
+      "repo": "Lightricks/gemma-3-12b-it-qat-q4_0-unquantized",
+      "revision": "d62fe4f1995ade703b49a0f3c0d0f161237ef437"
     }
+  },
+  {
+    "id": "yetter-ai/Wan2.2-TI2V-5B-Turbo-Diffusers",
+    "name": "Wan 2.2 Turbo · 5B",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/yetter-ai/Wan2.2-TI2V-5B-Turbo-Diffusers",
+    "revision_digest": "15f1944bf867c08e18dcf0a79e41a6176e590edc",
+    "license": "CC BY-NC-SA 4.0 · uso não comercial",
+    "download_size_gb": 22.81,
+    "min_free_vram_gib": 16,
+    "min_ram_gib": 26,
+    "quantization": "BF16 ou FP16 + offload",
+    "tested_state": "Testado na L4 · 1280 × 704 · 5 s de vídeo",
+    "note": "Vídeo em 4 passos. Forte em closes e monstros, com sangue; objetos podem se duplicar. A licença do autor não permite uso comercial, o que inclui vídeo monetizado.",
+    "defaults": {
+      "steps": 4,
+      "cfg": 1,
+      "width": 1280,
+      "height": 704,
+      "seed": 42,
+      "frames": 121,
+      "fps": 24
+    },
+    "pipeline": "WanPipeline",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 349,
+        "clip_seconds": 5,
+        "width": 1280,
+        "height": 704,
+        "steps": 4,
+        "ccu": 0.26,
+        "runs": 1
+      }
+    ],
+    "commercial_use": "Não permitido",
+    "durations": [
+      2,
+      3,
+      5
+    ]
   },
   {
     "id": "Wan-AI/Wan2.2-TI2V-5B",
@@ -214,16 +490,17 @@
     "license": "Apache-2.0",
     "download_size_gb": 34.18,
     "min_free_vram_gib": 18,
+    "min_ram_gib": 26,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Geração de vídeo por descrição.",
+    "tested_state": "Testado na L4 · 1280 × 704 · 3,4 s de vídeo",
+    "note": "Geração de vídeo por descrição ou a partir de uma imagem. Lento: para vídeos por descrição, prefira o LTX 13B.",
     "defaults": {
-      "steps": 30,
+      "steps": 40,
       "cfg": 5,
-      "width": 832,
-      "height": 480,
+      "width": 1280,
+      "height": 704,
       "seed": 42,
-      "frames": 33,
+      "frames": 73,
       "fps": 24
     },
     "pipeline": "WanPipeline",
@@ -232,7 +509,27 @@
       "pipeline": "WanImageToVideoPipeline",
       "strength": false,
       "first_frame": true
-    }
+    },
+    "negative_prompt": "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 790,
+        "clip_seconds": 3.4,
+        "width": 1280,
+        "height": 704,
+        "steps": 40,
+        "ccu": 0.6,
+        "runs": 1,
+        "generation_only": true
+      }
+    ],
+    "commercial_use": "Permitido pela licença",
+    "durations": [
+      2,
+      3,
+      5
+    ]
   },
   {
     "id": "tencent/HunyuanVideo-1.5",
@@ -243,20 +540,95 @@
     "license": "Tencent Hunyuan Community",
     "download_size_gb": 53.37,
     "min_free_vram_gib": 14,
+    "min_ram_gib": 37,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Versão 480p para texto e vídeo.",
+    "tested_state": "Testado na L4 · 848 × 480 · 1,4 s de vídeo",
+    "note": "Segue bem o pedido e acerta a anatomia, mas é muito lento.",
     "defaults": {
       "steps": 30,
       "cfg": 6,
       "width": 848,
       "height": 480,
       "seed": 42,
-      "frames": 33,
+      "frames": 49,
       "fps": 24
     },
     "pipeline": "HunyuanVideo15Pipeline",
-    "repo": "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v"
+    "repo": "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 832,
+        "clip_seconds": 1.4,
+        "width": 848,
+        "height": 480,
+        "steps": 30,
+        "ccu": 0.63,
+        "runs": 1
+      }
+    ],
+    "commercial_use": "Com condições: a licença não vale na União Europeia, no Reino Unido e na Coreia do Sul",
+    "durations": [
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "id": "Phr00t/WAN2.2-14B-Rapid-AllInOne",
+    "name": "Wan 2.2 Rapid 14B (sem filtro)",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Phr00t/WAN2.2-14B-Rapid-AllInOne",
+    "revision_digest": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+    "license": "Apache-2.0",
+    "download_size_gb": 21.6,
+    "min_free_vram_gib": 16,
+    "min_ram_gib": 26,
+    "quantization": "GGUF Q4_K + offload",
+    "tested_state": "Testado na L4 · 832 × 480 · 5 s de vídeo",
+    "note": "Uncensored. Vídeo em 4 passos, bom em suspense e terror; ações complexas podem sair simplificadas. Até 5 s: acima disso a cena volta ao início. Aceita 480 × 832 na vertical. O autor não mantém mais o modelo. O Studio bloqueia pedidos que envolvam menores.",
+    "defaults": {
+      "steps": 4,
+      "cfg": 1,
+      "width": 832,
+      "height": 480,
+      "seed": 42,
+      "frames": 81,
+      "fps": 16
+    },
+    "pipeline": "WanPipeline",
+    "adult": true,
+    "repo": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+    "transformer_file": {
+      "repo": "befox/WAN2.2-14B-Rapid-AllInOne-GGUF",
+      "revision": "f55c762a5bfae157e3f0ca9e9a959de53dbf2a6d",
+      "file": "v10/wan2.2-t2v-rapid-aio-v10-nsfw-Q4_K.gguf",
+      "bytes": 9650100736,
+      "sha256": "150672dd7ca85a4f2219979bf0a5713007801e0ee965d22eb985eb1c15b62114",
+      "shift": 5.0
+    },
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 324,
+        "clip_seconds": 5.1,
+        "width": 832,
+        "height": 480,
+        "steps": 4,
+        "ccu": 0.25,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "failed": "passou de 23 min sem terminar o vídeo"
+      }
+    ],
+    "commercial_use": "Permitido pela licença do autor; o arquivo compactado usado aqui não declara licença própria",
+    "durations": [
+      2,
+      3,
+      5
+    ]
   },
   {
     "id": "Wan-AI/Wan2.2-T2V-A14B",
@@ -267,8 +639,9 @@
     "license": "Apache-2.0",
     "download_size_gb": 126.18,
     "min_free_vram_gib": 21,
+    "min_ram_gib": 70,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
+    "tested_state": "Não testado: exige A100",
     "note": "Dois especialistas. Exige bastante RAM e disco.",
     "defaults": {
       "steps": 30,
@@ -280,7 +653,13 @@
       "fps": 16
     },
     "pipeline": "WanPipeline",
-    "repo": "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
+    "repo": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+    "commercial_use": "Permitido pela licença",
+    "durations": [
+      2,
+      3,
+      5
+    ]
   },
   {
     "id": "zai-org/CogVideoX-2b",
@@ -291,9 +670,10 @@
     "license": "Apache-2.0",
     "download_size_gb": 13.77,
     "min_free_vram_gib": 10,
+    "min_ram_gib": 15,
     "quantization": "FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Clipes de 49 quadros.",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 720 × 480 · 6 s de vídeo",
+    "note": "Cenas simples com objetos. Animais e pessoas costumam sair deformados.",
     "defaults": {
       "steps": 50,
       "cfg": 6,
@@ -303,7 +683,141 @@
       "frames": 49,
       "fps": 8
     },
-    "pipeline": "CogVideoXPipeline"
+    "pipeline": "CogVideoXPipeline",
+    "prompt_language": "en",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 348,
+        "clip_seconds": 6.1,
+        "width": 720,
+        "height": 480,
+        "steps": 50,
+        "ccu": 0.26,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 1144,
+        "clip_seconds": 6.1,
+        "width": 720,
+        "height": 480,
+        "steps": 50,
+        "ccu": 0.69,
+        "runs": 1
+      }
+    ],
+    "commercial_use": "Permitido pela licença",
+    "durations": [
+      6
+    ]
+  },
+  {
+    "id": "Lightricks/LTX-Video-0.9.8-13B-distilled",
+    "name": "LTX-Video · 13B rápido",
+    "category": "Vídeo",
+    "official_source": "https://huggingface.co/Lightricks/LTX-Video-0.9.8-13B-distilled",
+    "revision_digest": "7c64400e1861cc0d7b98d570a1926d5408ec60cd",
+    "license": "LTXV Open Weights · comercial até US$ 10 mi de receita anual",
+    "download_size_gb": 47.63,
+    "min_free_vram_gib": 8,
+    "min_ram_gib": 38,
+    "quantization": "BF16 ou FP16 + offload por camada",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 832 × 480 · 4 a 30 s de vídeo",
+    "note": "Vídeo rápido em 8 passos fixos. Bom em objetos e cenários; em terror tende à silhueta, sem gore. A licença pede avisar que o vídeo foi feito por IA.",
+    "defaults": {
+      "steps": 8,
+      "cfg": 1,
+      "width": 832,
+      "height": 480,
+      "seed": 42,
+      "frames": 97,
+      "fps": 24
+    },
+    "pipeline": "LTXConditionPipeline",
+    "prompt_language": "en",
+    "fixed_arguments": {
+      "timesteps": [
+        1000,
+        993,
+        987,
+        981,
+        975,
+        909,
+        725,
+        0.03
+      ],
+      "decode_timestep": 0.05,
+      "decode_noise_scale": 0.025,
+      "image_cond_noise_scale": 0.0
+    },
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 260,
+        "clip_seconds": 5,
+        "width": 480,
+        "height": 832,
+        "steps": 8,
+        "ccu": 0.2,
+        "runs": 2
+      },
+      {
+        "gpu": "L4",
+        "seconds": 358,
+        "clip_seconds": 10,
+        "width": 480,
+        "height": 832,
+        "steps": 8,
+        "ccu": 0.27,
+        "runs": 1
+      },
+      {
+        "gpu": "L4",
+        "seconds": 520,
+        "clip_seconds": 15,
+        "width": 480,
+        "height": 832,
+        "steps": 8,
+        "ccu": 0.39,
+        "runs": 2
+      },
+      {
+        "gpu": "L4",
+        "seconds": 781,
+        "clip_seconds": 30,
+        "width": 832,
+        "height": 480,
+        "steps": 8,
+        "ccu": 0.59,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 304,
+        "clip_seconds": 4.0,
+        "width": 832,
+        "height": 480,
+        "steps": 8,
+        "ccu": 0.18,
+        "runs": 3
+      }
+    ],
+    "reference": {
+      "pipeline": "LTXConditionPipeline",
+      "strength": false,
+      "first_frame": true
+    },
+    "commercial_use": "Permitido até US$ 10 milhões de receita anual",
+    "durations": [
+      4,
+      5,
+      10,
+      15,
+      20,
+      30
+    ],
+    "segment_frames": 257
   },
   {
     "id": "Lightricks/LTX-Video",
@@ -314,9 +828,10 @@
     "license": "LTX-Video 2B v0.9.5 License",
     "download_size_gb": 28.42,
     "min_free_vram_gib": 10,
+    "min_ram_gib": 17,
     "quantization": "BF16 ou FP16 + offload",
-    "tested_state": "Não testado",
-    "note": "Clipes curtos com LTX.",
+    "tested_state": "Testado na L4 e na T4 com RAM alta · 768 × 512 · 2 a 10 s de vídeo",
+    "note": "Leve, mas fraco: erra detalhes e pessoas. Prefira o LTX 13B.",
     "defaults": {
       "steps": 30,
       "cfg": 3,
@@ -331,6 +846,45 @@
       "pipeline": "LTXImageToVideoPipeline",
       "strength": false,
       "first_frame": true
-    }
+    },
+    "prompt_language": "en",
+    "benchmarks": [
+      {
+        "gpu": "L4",
+        "seconds": 242,
+        "clip_seconds": 2,
+        "width": 768,
+        "height": 512,
+        "steps": 30,
+        "ccu": 0.18,
+        "runs": 1
+      },
+      {
+        "gpu": "L4",
+        "seconds": 213,
+        "clip_seconds": 10,
+        "width": 768,
+        "height": 512,
+        "steps": 30,
+        "ccu": 0.16,
+        "runs": 1
+      },
+      {
+        "gpu": "T4",
+        "seconds": 154,
+        "clip_seconds": 2.0,
+        "width": 768,
+        "height": 512,
+        "steps": 30,
+        "ccu": 0.09,
+        "runs": 1
+      }
+    ],
+    "commercial_use": "Permitido, com as restrições de uso da licença",
+    "durations": [
+      2,
+      5,
+      10
+    ]
   }
 ]

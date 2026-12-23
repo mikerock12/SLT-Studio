@@ -10,15 +10,11 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from aihub import content_guard, hf_access
+from aihub import benchmarks, content_guard, hf_access
 from aihub.progress import StageTracker, expected_seconds, remember_seconds
 from aihub.storage import to_utc_iso, utc_now
 
 ERRORS = {
-    "drive_mount": "O Colab não montou o Drive. Confirme o acesso na conta do Colab antes de clicar em Já autorizei.",
-    "drive_root": "O Drive foi montado, mas a pasta Meu Drive não ficou acessível.",
-    "drive_space": "Não há espaço suficiente para o próximo arquivo do cache do Drive.",
-    "drive": "Falha de leitura ou gravação da pasta de pesos no Drive.",
     "reference": "A imagem de referência é inválida. Use um PNG, JPEG ou WebP menor.",
     "precision": "O modelo produziu valores inválidos. Tente outra semente ou use uma GPU com BF16.",
     "access": "O Hugging Face exige autorização para estes pesos. Aceite a licença e autentique a VM pelo Hugging Face, ou escolha outro modelo.",
@@ -29,6 +25,7 @@ ERRORS = {
                "resolução menor. Use uma GPU com mais VRAM (A100) ou um modelo menor."),
     "ram": ("A RAM da máquina do Colab é menor que os pesos deste modelo, e o processo seria encerrado no meio. "
             "Escolha uma máquina com mais RAM (A100 ou H100, ou ative a RAM alta no Colab) ou um modelo menor."),
+    "refused": content_guard.REFUSAL_MINOR,
     "venv": "Não foi possível criar o ambiente Python isolado no Colab.",
     "pip": "O instalador de dependências da VM falhou antes do download dos pesos.",
     "conflict": "O Python ou os pacotes da VM são incompatíveis com as dependências do modelo.",
@@ -51,27 +48,35 @@ def catalog(settings):
     return {m["id"]: m for m in json.loads(path.read_text(encoding="utf-8"))}
 
 
+def frames_for(model, seconds, fps):
+    """Quadros válidos para a duração pedida: um múltiplo do passo do modelo mais 1."""
+    stride = 8 if model["pipeline"].startswith("LTX") else 4
+    return max(1, round(seconds * fps / stride)) * stride + 1
+
+
 def parameters(model, changes):
     p = {**model["defaults"], **changes}
     if p.keys() != model["defaults"].keys():
         raise ValueError("Parâmetro inválido para este modelo.")
     bounds = {"steps": (1, 150), "cfg": (0, 30), "seed": (0, 4294967295),
-              "width": (256, 2048), "height": (256, 2048), "frames": (9, 161), "fps": (1, 60)}
+              "width": (256, 2048), "height": (256, 2048), "frames": (9, 961), "fps": (1, 60)}
     for k, value in p.items():
         low, high = bounds[k]
         if type(value) not in (float, int) or not math.isfinite(value) or not low <= value <= high or (
                 k != "cfg" and type(value) is not int):
             raise ValueError(f"Valor inválido para {k} ({low}–{high}).")
     kind = model["pipeline"]
-    multiple = 32 if kind == "LTXPipeline" or "TI2V" in model["id"] else 16
+    multiple = 32 if kind.startswith("LTX") or "TI2V" in model["id"] else 16
     if p["width"] % multiple or p["height"] % multiple:
         raise ValueError(f"Use altura e largura múltiplas de {multiple}.")
     if "frames" in p:
-        stride = 8 if kind == "LTXPipeline" else 4
+        stride = 8 if kind.startswith("LTX") else 4
         if (p["frames"] - 1) % stride or p["height"] * p["width"] > 1280 * 720:
             raise ValueError(f"Use até 720p e quadros em múltiplos de {stride} mais 1.")
-        if kind == "CogVideoXPipeline" and p["frames"] > 49:
-            raise ValueError("CogVideoX 2B aceita até 49 quadros.")
+        longest = model.get("durations", [0])[-1]
+        limit = frames_for(model, longest, model["defaults"]["fps"]) if longest else 161
+        if p["frames"] > limit:
+            raise ValueError(f"Este modelo aceita até {limit} quadros" + (f" ({longest} segundos)." if longest else "."))
     return p
 
 
@@ -112,14 +117,9 @@ def image_type(encoded):
 def invoke(sup, name, model, deadline, **task):
     on_gen = task.pop("on_progress", None)
     seconds = (datetime.fromisoformat(deadline.replace("Z", "+00:00")) - utc_now()).total_seconds()
-    # A restauração pode exceder 20 min. Reserve tempo para o CLI retornar
-    # e desmontar o Drive antes de expirar a sessão supervisionada.
-    if task.get("drive_cache") and "prompt" not in task:
-        timeout = int(seconds) - 155
-    else:
-        # Vídeo com offload por camada e nova tentativa pode passar de 20 min.
-        limit = 3600 if model.get("category") == "Vídeo" else 1200
-        timeout = min(limit, int(seconds) - 35)
+    # Vídeo com offload por camada e nova tentativa pode passar de 20 min.
+    limit = 3600 if model.get("category") == "Vídeo" else 1200
+    timeout = min(limit, int(seconds) - 35)
     if timeout < 15:
         raise RuntimeError("Tempo restante insuficiente para preparar ou gerar mídia.")
     source = (sup.settings.root_dir / "colab/media_engine.py").read_text(encoding="utf-8")
@@ -130,6 +130,9 @@ def invoke(sup, name, model, deadline, **task):
         if not token:
             raise RuntimeError(hf_access.MESSAGES["no_auth"])
         job["hf_token"] = token
+    if model.get("prompt_language") == "en" and "prompt" in task:
+        # O filtro também confere, na VM, o texto já traduzido que o modelo vai ler.
+        job["guard"] = Path(content_guard.__file__).read_text(encoding="utf-8")
     # O CLI recebe código pelo stdin. O processo filho recebe somente dados JSON no stdin.
     payload = base64.b64encode(json.dumps(job).encode()).decode()
     code = (
@@ -176,9 +179,7 @@ def invoke(sup, name, model, deadline, **task):
 
 PHASES = {
     "install": "Instalando Diffusers e dependências na VM…",
-    "drive_restore": "Restaurando pesos do Google Drive",
     "download": "Baixando pesos do Hugging Face",
-    "drive_save": "Salvando pesos no Google Drive",
 }
 
 
@@ -219,127 +220,22 @@ def _report_progress(sup, model, line):
                          extra={"download_phase": phase, "model_id": model["id"]})
 
 
-DRIVE_REASONS = {
-    "timeout": "O prazo de autorização do Drive terminou.",
-    "cancelled": "A autorização do Drive foi cancelada.",
-}
-DRIVE_DENIED = "O Google não confirmou o acesso para a conta do Colab."
-
-
 def _check_cancel(sup):
     event = getattr(sup, "_cancel_requested", None)
     if event is not None and event.is_set():
         raise RuntimeError("Preparação cancelada.")
 
 
-UNMOUNT_CODE = ("import os\nif os.path.ismount('/content/drive'):\n"
-                "    from google.colab import drive\n    drive.flush_and_unmount()\n"
-                "if not os.path.ismount('/content/drive'): print('STUDIO_UNMOUNTED')")
-
-
-UNMOUNT_FAILED = ("Não foi possível confirmar a desmontagem do Drive; o Studio encerra a VM por segurança. "
-                  "Tente de novo ou conecte sem o cache do Drive.")
-
-
-def _restart_kernel(sup, name):
-    restart = getattr(sup.colab, "restart_kernel", None)
-    try:
-        return bool(restart and restart(name))
-    except Exception:
-        return False
-
-
-def _unmount(sup, name, timeout=90):
-    """Desmonta e confirma. Se o kernel não responde (drive.mount() abandonado), reinicia e confere de novo."""
-    for attempt in range(2):
-        try:
-            ok, out, _ = sup.colab.exec_inline_python(name, UNMOUNT_CODE, timeout=timeout)
-            if ok and "STUDIO_UNMOUNTED" in out.splitlines():
-                return True
-        except Exception:
-            pass
-        if attempt == 0 and not _restart_kernel(sup, name):
-            return False
-    return False
-
-
-def _mount_with_retries(sup, name, deadline):
-    """Monta o Drive com até três tentativas.
-
-    Devolve (montado, tentou). Com montado=False o chamador segue sem cache.
-    Cancelamento interrompe tudo, sem iniciar download depois.
-    """
-    tried = False
-    for attempt in range(3):
-        _check_cancel(sup)
-        remaining = (datetime.fromisoformat(deadline.replace("Z", "+00:00")) - utc_now()).total_seconds()
-        left = min(180, int(remaining) - 90)  # reserva para preparar e desmontar
-        if left < 45:
-            return False, tried
-        tried = True
-        try:
-            result = sup.colab.mount_drive(name, left, sup.wait_drive_confirmation)
-            reason = "" if result else getattr(result, "reason", "cli_exit")
-        except (TimeoutError, subprocess.TimeoutExpired):
-            result, reason = None, "timeout"
-        if not result:
-            # O CLI do PC foi encerrado, mas drive.mount() pode seguir preso no kernel da VM.
-            _restart_kernel(sup, name)
-        _check_cancel(sup)
-        if result:
-            ok, out, _ = sup.colab.exec_inline_python(
-                name, "import os\nif os.path.ismount('/content/drive'): print('STUDIO_MOUNTED')", timeout=20)
-            if ok and "STUDIO_MOUNTED" in out.splitlines():
-                return True, tried
-            reason = "not_mounted"
-        text = DRIVE_REASONS.get(reason, DRIVE_DENIED)
-        if attempt == 2:
-            return False, tried
-        choice = sup.wait_drive_decision(text + " Tentar de novo ou continuar sem cache?")
-        _check_cancel(sup)
-        if choice != "retry":
-            return False, tried
-    return False, tried
-
-
-def prepare(sup, name, model, deadline, *, drive_cache=False):
-    if drive_cache:
-        sup._update_progress(stage="pulling_model", percent=36, active_step_id="pulling_model",
-                             detail="Autorize o Google Drive no navegador para reutilizar os pesos…")
-        seconds = (datetime.fromisoformat(deadline.replace("Z", "+00:00")) - utc_now()).total_seconds()
-        if seconds < 120:
-            raise RuntimeError(ERRORS["timeout"])
-        mounted, tried = _mount_with_retries(sup, name, deadline)
-        if not mounted:
-            # Uma tentativa interrompida pode ter deixado o Drive montado no kernel.
-            if tried and not _unmount(sup, name):
-                raise RuntimeError(UNMOUNT_FAILED)
-            _check_cancel(sup)
-            sup._update_progress(detail="Drive não montado: baixando do Hugging Face.")
-            _prepare_weights(sup, name, model, deadline, False)
-        else:
-            error = None
-            try:
-                _prepare_weights(sup, name, model, deadline, True)
-            except Exception as exc:
-                error = exc
-                raise
-            finally:
-                # Depois de gravar pesos no Drive, flush_and_unmount espera o envio terminar.
-                if not _unmount(sup, name, timeout=300):
-                    # Nunca esconder a falha original atrás da mensagem de desmontagem.
-                    raise RuntimeError(f"{error} {UNMOUNT_FAILED}" if error else UNMOUNT_FAILED) from error
-    else:
-        _prepare_weights(sup, name, model, deadline, False)
+def prepare(sup, name, model, deadline):
+    _prepare_weights(sup, name, model, deadline)
     sup._update_progress(stage="warming_vram", percent=96, active_step_id="warming_vram",
                          detail="Pesos disponíveis. Preparando o chat…")
 
 
-def _prepare_weights(sup, name, model, deadline, drive_cache):
+def _prepare_weights(sup, name, model, deadline):
     sup._update_progress(stage="pulling_model", percent=40, active_step_id="pulling_model", eta_seconds=None,
-                         detail="Conferindo e sincronizando pesos com o Drive…" if drive_cache else
-                         f"Preparando Diffusers e baixando {model['name']} no Colab…")
-    if not invoke(sup, name, model, deadline, drive_cache=drive_cache).get("ready"):
+                         detail=f"Preparando Diffusers e baixando {model['name']} no Colab…")
+    if not invoke(sup, name, model, deadline).get("ready"):
         raise RuntimeError("O Colab não confirmou a preparação do modelo.")
 
 
@@ -348,6 +244,7 @@ MACHINE_KEYS = ("gpu", "vram_used", "vram_total", "ram_used", "ram_total")
 # Etapas informadas pelo worker na VM. O texto diz o que está sendo executado lá.
 GEN_PHASES = {
     "received": "Pedido recebido pela VM. Abrindo o processo de geração",
+    "translate": "Traduzindo o pedido para inglês na própria VM",
     "imports": "Abrindo PyTorch e Diffusers na VM",
     "load_text": "Carregando o leitor de texto na GPU",
     "load": "Carregando os pesos do disco da VM",
@@ -418,7 +315,7 @@ def generate(sup, snap, prompt, params, progress, reference=None):
         if progress["cancelled"]:
             return
         label = f"Gerando {model['category'].lower()} com {model['name']}"
-        # Chats privados não deixam registro, nem de tempo.
+        # O histórico de etapas usado nas previsões não recebe conversas privadas.
         history = getattr(progress, "storage", None)
         gpu, work = sess.get("detected_gpu") or sess.get("requested_gpu") or "", _work(params, reference)
         if history is not None:
@@ -445,6 +342,8 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                 return
             if result.get("degraded"):
                 progress["degraded"] = [str(x)[:40] for x in result["degraded"]][:3]
+            if isinstance(result.get("prompt_en"), str):
+                progress["prompt_en"] = result["prompt_en"][:4000]
             size = result.get("bytes")
             track.stage("download", "Trazendo o arquivo para o PC",
                         "Trazendo o arquivo para o PC" + (f" · {_fmt_bytes(size)}" if isinstance(size, int) else "") + "…")
@@ -459,6 +358,14 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                     import time
                     time.sleep(3 * (attempt + 1))
             seconds = track.finish()
+            if data:
+                try:
+                    # Vale também para conversas privadas: o registro não diz de qual conversa veio.
+                    ram = (progress.get("machine") or {}).get("ram_total")
+                    progress["benchmark"] = benchmarks.record(sup.storage, model["id"], gpu, ram,
+                                                              {**params, **final_size(result.get("size"))}, seconds)
+                except Exception:
+                    pass  # O registro nunca derruba um arquivo já pronto.
             if data and history is not None and not result.get("degraded") and "retry" not in seconds:
                 try:
                     remember_seconds(history, model["id"], gpu, work, seconds, to_utc_iso())
@@ -475,6 +382,14 @@ def generate(sup, snap, prompt, params, progress, reference=None):
         sup._active_inferences -= 1
         sup._last_activity_monotonic = time.monotonic()
         sup._inference_lock.release()
+
+
+def final_size(size):
+    """Tamanho que saiu de fato. Sem memória, a VM reduz quadros ou resolução."""
+    if not (isinstance(size, list) and len(size) == 3 and all(type(v) is int and 0 < v <= 4096 for v in size[:2])):
+        return {}
+    frames = {"frames": size[2]} if type(size[2]) is int and 0 < size[2] <= 1000 else {}
+    return {"width": size[0], "height": size[1], **frames}
 
 
 def receive(sup, name, filename, video, digest, progress):

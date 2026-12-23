@@ -104,14 +104,6 @@
           <span id="p-bytes"></span><span id="p-speed"></span>
         </div>
         <ol id="p-steps" class="run-steps"></ol>
-        <div id="p-drive" hidden>
-          <p class="muted small">Autorize o Google Drive no navegador do PC, com a conta do Colab, e confirme aqui.</p>
-          <div class="actions">
-            <button id="btn-drive-ok" class="btn small primary">Já autorizei</button>
-            <button id="btn-drive-again" class="btn small">Tentar de novo</button>
-            <button id="btn-drive-skip" class="btn small">Continuar sem cache</button>
-          </div>
-        </div>
         <button id="btn-cancel-connect" class="btn danger wide">Cancelar e liberar GPU</button>
       </div>
       <div id="vm-box" class="muted small" hidden></div>
@@ -132,7 +124,6 @@
       </div>
       <details id="model-settings"><summary>Ajustes do modelo</summary>
         <form id="settings-form" class="pair"></form>
-        <label id="drive-label" class="check"><input type="checkbox" id="set-drive"> Reutilizar pesos pelo Google Drive (autorização no PC)</label>
         <div class="actions"><button id="btn-settings-reset" class="btn small">Padrões</button><button id="btn-settings-save" class="btn small primary">Salvar ajustes</button></div>
       </details>
       <div class="actions">
@@ -181,6 +172,7 @@
         </div>
         <button type="button" id="btn-ref-remove" class="btn small">Remover</button>
       </div>
+      <div id="duration-box" hidden></div>
       <textarea id="prompt" rows="2" maxlength="4000" placeholder="Escreva seu pedido…"></textarea>
       <div class="actions">
         <button type="button" class="btn small" id="ref-pick">📎 Anexar</button>

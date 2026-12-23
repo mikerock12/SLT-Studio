@@ -116,7 +116,7 @@ def test_gpu_start_needs_plan_and_confirmation(bridge, monkeypatch):
     assert post("/m/session/start", {"plan_id": plan["plan_id"], "confirmed": False}).status_code == 400
     plan = post("/m/session/plan", {"gpu": "T4", "model_id": Z_IMAGE}).json()
     assert post("/m/session/start", {"plan_id": plan["plan_id"], "confirmed": True}).status_code == 202
-    assert started == [{"gpu": "T4", "model_id": Z_IMAGE, "high_mem": False, "drive_cache": False}]
+    assert started == [{"gpu": "T4", "model_id": Z_IMAGE, "high_mem": False}]
     # O plano vale uma vez.
     assert post("/m/session/start", {"plan_id": plan["plan_id"], "confirmed": True}).status_code == 400
 
@@ -138,6 +138,13 @@ def test_generate_image_with_reference_from_phone(bridge, monkeypatch):
     msgs = h.get(f"/m/threads/{tid}").json()["messages"]
     assert msgs[-1]["media"] == "png" and jobs[-1]["reference_mode"] == "reinterpret"
     assert h.get(f"/m/threads/{tid}/media/{msgs[-1]['id']}").content == data
+    # Nota dada no celular, gravada no PC e vista nos dois.
+    assert msgs[-1]["metrics"]["benchmark"]["score"] is None
+    rating = f"/m/pc/studio/threads/{tid}/media/{msgs[-1]['id']}/rating"
+    assert h.post(rating, json={"score": 11}).status_code == 422
+    assert h.post(rating, json={"score": 6}).json()["benchmark"]["score"] == 6
+    assert h.get(f"/m/threads/{tid}").json()["messages"][-1]["metrics"]["benchmark"]["score"] == 6
+    assert next(x for x in h.get("/m/models").json()["models"] if x["id"] == Z_IMAGE)["local_benchmarks"][0]["score"] == 6
     assert any(t["id"] == tid for t in h.get("/m/threads").json()["threads"])
     assert h.get("/m/threads/tmp_x_y").status_code == 404
     h.close()
@@ -221,7 +228,7 @@ def test_panel_mirror_is_limited_to_the_allowed_routes(bridge, tmp_path):
                                    "studio/threads/../../overview", "preferences/../mobile/status", "%2e%2e/api/overview")]
     denied += [("POST", x) for x in ("session/start", "session/start-async", "mobile/pair-code", "mobile/disable", "engines/key",
                                      "hf/token", "profile", "update/install", "google/login", "studio/workspace/write-file",
-                                     "studio/projects/pick-folder", "session/drive-link/x")]
+                                     "studio/projects/pick-folder", "session/drive-link")]
     for method, path in denied:
         assert a.request(method, "/m/pc/" + path, json={} if method == "POST" else None).status_code == 404, path
 

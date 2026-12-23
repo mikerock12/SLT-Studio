@@ -167,7 +167,6 @@ class ColabSection(BaseModel):
     preferred_transport: str = "auto"
     tunnel_local_port: int = 11436
     remote_ollama_port: int = 11434
-    enable_drive_cache: bool = False
 
     @field_validator("allowed_gpus")
     @classmethod

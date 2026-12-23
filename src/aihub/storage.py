@@ -228,6 +228,15 @@ SCHEMA_MIGRATIONS: list[tuple[int, str]] = [
         );
         CREATE INDEX IF NOT EXISTS generation_timings_model ON generation_timings(model_id, gpu, id);
     """),
+    # Benchmark de mídia feito nesta máquina: tempo e nota. Sem pedido, conversa ou arquivo.
+    (8, """
+        CREATE TABLE IF NOT EXISTS media_benchmarks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day TEXT NOT NULL, gpu TEXT NOT NULL, ram_gib REAL, model_id TEXT NOT NULL,
+            width INTEGER NOT NULL, height INTEGER NOT NULL, clip_seconds REAL,
+            seconds REAL NOT NULL, score INTEGER
+        );
+    """),
 ]
 
 
@@ -838,12 +847,13 @@ class HubStorage:
                 "sessions",
                 "jobs",
                 "model_trials",
+                "media_benchmarks",
                 "events",
                 "budget_cycles",
                 "agent_versions",
             ):
                 conn.execute(f"DELETE FROM {table}")
-        for lf in self.logs_dir.glob("aihub.log*"):
+        for lf in (*self.logs_dir.glob("aihub.log*"), *self.logs_dir.glob("benchmark-midia.*")):
             try:
                 lf.unlink()
             except Exception:

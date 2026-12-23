@@ -19,9 +19,9 @@ Exceções mínimas documentadas no disco `C:`:
 
 ### Instalação por usuário
 
-Se você já usa a versão 1.3 ou se a instalação da 1.4.0 parou ao configurar as dependências, feche o Studio e instale a 1.5.1 na mesma pasta. O aplicativo reconhece os caminhos padrão antigos e preserva o arquivo de configuração e o banco de conversas.
+Se você já usa a versão 1.3 ou se a instalação da 1.4.0 parou ao configurar as dependências, feche o Studio e instale a 1.6.0 na mesma pasta. O aplicativo reconhece os caminhos padrão antigos e preserva o arquivo de configuração e o banco de conversas.
 
-Abra **SmellsLikeTech-AIHub-Setup-1.5.1.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
+Abra **SmellsLikeTech-AIHub-Setup-1.6.0.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
 
 Cada instalação usa sua própria pasta state e configurações. Para manter seu histórico existente, use o atalho SmellsLikeTech-AIHub.lnk no checkout. Feche uma instalação antes de abrir outra, pois ambas usam as mesmas portas locais. O executável gráfico padrão é .venv\Scripts\SmellsLikeTech-AIHub.exe. O ícone aparece nos atalhos e na janela nativa. No Explorer o binário interno pode mostrar o ícone genérico do Python. Os arquivos não têm assinatura comercial.
 
@@ -55,6 +55,12 @@ Em **Chats → Trabalhos**, acompanhe a etapa, a porcentagem e a tentativa atual
 
 Nas conversas salvas, o banco local mantém o pedido, a imagem de referência e os parâmetros até a conclusão ou exclusão da conversa. O Studio repete a geração de mídia com a semente salva. O resultado pode variar conforme o hardware. Para texto e código, o Studio envia o trecho recuperado como contexto. A barra representa as etapas disponíveis para o agente. O texto parcial depende da transmissão progressiva pelo motor. Chats privados ficam em memória e não podem ser recuperados depois de fechar o Studio.
 
+**Duração do vídeo.** Nos chats de vídeo, no PC e no celular, escolha a duração acima do campo de texto. Cada modelo mostra só o que consegue gerar: por exemplo, até 5 segundos no Wan 2.2 e até 30 segundos no LTX 13B. O Studio estima o tempo de geração a partir dos testes na GPU ligada. Acima de 10 segundos, o LTX 13B gera trechos emendados: cada trecho continua os últimos quadros do anterior, por isso funciona bem com cenários e silhuetas, mas o rosto do personagem pode mudar de um trecho para outro e a imagem perde qualidade perto dos 30 segundos. A escolha fica salva por modelo e vale nos dois aparelhos.
+
+**Vídeo com som.** O LTX-2.3 gera imagem e som juntos: ambiente, efeitos e fala, inclusive em português. Descreva o som no pedido e ponha a fala entre aspas. Os outros modelos de vídeo do catálogo saem sem som. O volume varia entre as gerações; confira o áudio antes de usar. O leitor de texto dele é um Gemma 3 e segue também a licença Gemma.
+
+**Nota de cada resultado.** Depois de cada imagem ou vídeo, o Studio mostra quanto tempo levou e pergunta, de 1 a 10, quanto o resultado seguiu o pedido. Responder é opcional e a nota pode ser mudada. As médias deste PC aparecem nas informações do modelo, separadas por GPU, resolução e duração. O registro fica em `state/logs/benchmark-midia.json` e não contém pedido, conversa nem arquivo gerado. Isso vale também para as conversas privadas: o registro não diz de qual conversa veio.
+
 #### Login Google do Studio (para quem compila)
 
 Use dois clientes OAuth no mesmo projeto Google Cloud com a Google Drive API, no plano **Standard**, sem vincular faturamento. Cadastre apenas `openid`, `https://www.googleapis.com/auth/userinfo.email` e `https://www.googleapis.com/auth/drive.appdata`. O recurso é opcional. O instalador não inclui o JSON do desenvolvedor. Para sincronizar uma compilação própria com o PC, use um cliente Android do mesmo projeto do cliente de computador e registre a assinatura dessa compilação. Consulte as [regras de uso e privacidade](docs/SECURITY.md#sincronização-sem-faturamento).
@@ -85,7 +91,7 @@ A lista **Modelo** na barra superior reúne Código e chat, Imagem e Vídeo. Os 
 
 O Studio configura o Diffusers na VM Colab, usa versões fixadas dos pesos e executa uma tarefa por vez. Não requer instalação manual de ComfyUI ou importação de fluxos. Pesos em cache na VM são reutilizados enquanto ela existir. Todos os perfis de mídia aceitam texto. Os que têm o ícone 👁 aceitam também uma imagem. O limite por resultado é 48 MiB. O botão de parar descarta a geração depois da etapa em andamento. Encerrar a VM interrompe o consumo após a liberação confirmada.
 
-A disponibilidade depende de GPU, RAM, disco, tempo e licença. Os dois FLUX.1 exigem acesso no Hugging Face (veja **Modelos com acesso restrito**). Para começar sem essa etapa, use SDXL ou CogVideoX 2B. Não há garantia de que modelos grandes caibam em qualquer L4. O arquivo config/media.json identifica o repositório de execução quando diferente da fonte original, a revisão, a licença e os padrões.
+A disponibilidade depende de GPU, RAM, disco, tempo e licença. O FLUX.1 Dev exige acesso no Hugging Face (veja **Modelos com acesso restrito**). Para começar, use o FLUX.2 Klein em imagem e o LTX 13B em vídeo. Não há garantia de que modelos grandes caibam em qualquer L4. O arquivo config/media.json identifica o repositório de execução quando diferente da fonte original, a revisão, a licença e os padrões.
 
 ### Z-Image Turbo no Colab
 
@@ -104,7 +110,7 @@ Selecione **Z-Image Turbo** e confira o orçamento antes de conectar. O Studio p
 
 ### Referência em outros modelos
 
-Aceitam referência: Z-Image Turbo, FLUX.2 Klein, Qwen-Image 2.1, FLUX.1 Dev, FLUX.1 Schnell, SDXL Base 1.0 e Qwen-Image para imagem; Wan 2.2 TI2V 5B e LTX-Video para vídeo. Nos dois modelos de vídeo a foto vira o primeiro quadro. CogVideoX 2B, HunyuanVideo 1.5 e Wan 2.2 A14B T2V são apenas texto e não mostram o botão. Os modos usam o pipeline img2img ou de edição de cada modelo. Onde não existe controle de força, o modo muda só a instrução enviada ao modelo. Nenhum modelo foi testado com referência e pesos reais nesta versão: a compatibilidade foi conferida contra as assinaturas do Diffusers 0.43 e com Colab simulado, sem GPU.
+Aceitam referência: Z-Image Turbo, FLUX.2 Klein, Qwen-Image 2.1 e 2.1 Turbo, FLUX.1 Dev, FLUX.1 Schnell, SDXL Base 1.0 e Qwen-Image para imagem; Wan 2.2 TI2V 5B, LTX-2.3, LTX 13B e LTX-Video para vídeo. Nos modelos de vídeo a foto vira o primeiro quadro. Os demais são apenas texto e não mostram o botão. Os modos usam o pipeline img2img ou de edição de cada modelo. Onde não existe controle de força, o modo muda só a instrução enviada ao modelo. LTX-2.3, LTX 13B e Qwen-Image 2.1 Turbo foram testados com referência e pesos reais na L4. Nos demais, a compatibilidade foi conferida contra as assinaturas do Diffusers 0.43 e com Colab simulado, sem GPU.
 
 ### Modelos com acesso restrito (Hugging Face)
 
@@ -118,25 +124,21 @@ O token fica cifrado com DPAPI para o seu usuário do Windows em state\hf_token.
 
 ### Progresso do download
 
-Durante a preparação, o cartão de conexão mostra a fase (Hugging Face, Drive → VM ou VM → Drive), quanto já foi transferido e o total em GB, a porcentagem, a velocidade em MB/s e o tempo estimado restante. Os números vêm da VM a cada 2 segundos: bytes gravados no cache do modelo, média móvel de 20 s para a velocidade e restante ÷ velocidade para o tempo. O total considera só os arquivos que faltam. Sem velocidade medida, aparece “Sem previsão nesta etapa”. O app Android mostra os mesmos dados.
+Durante a preparação, o cartão de conexão mostra quanto já foi transferido e o total em GB, a porcentagem, a velocidade em MB/s e o tempo estimado restante. Os números vêm da VM a cada 2 segundos: bytes gravados no cache do modelo, média móvel de 20 s para a velocidade e restante ÷ velocidade para o tempo. O total considera só os arquivos que faltam. Sem velocidade medida, aparece “Sem previsão nesta etapa”. O app Android mostra os mesmos dados.
 
-### Reutilizar pesos em outra VM
+### Pesos e máquinas temporárias
 
-O [Colab encerra VMs temporárias](https://research.google.com/colaboratory/faq.html). Use **Desconectar** para liberar a máquina e confira o saldo e a lista de sessões. Manter uma GPU alocada, inclusive durante cópias ou espera por autorização, pode consumir CCUs.
+O [Colab encerra VMs temporárias](https://research.google.com/colaboratory/faq.html). Use **Desconectar** para liberar a máquina e confira o saldo e a lista de sessões. Manter uma GPU alocada pode consumir CCUs.
 
-Em **Ajustes**, selecione um modelo de imagem ou vídeo, marque **Reutilizar pesos pelo Google Drive** e clique em **Salvar ajustes**. A escolha começa desligada e vale por modelo a partir da próxima preparação. A autorização usa o navegador padrão com o perfil normal do Windows. Só os registros do Colab CLI ficam em uma pasta temporária durante a montagem pelo cache. Quando a tela do Google abrir, autorize o acesso na conta do Colab. Volte ao Studio e clique em **Já autorizei** para concluir a montagem antes de baixar pesos. Esse botão aparece quando o CLI pede confirmação. **Abrir autorização** reabre a página e **Copiar link** permite colar numa janela com a conta certa. Se a montagem falhar, escolha **Tentar de novo** ou **Continuar sem cache**, que desmonta o Drive e baixa os pesos do Hugging Face. Cancelar a conexão nesse ponto não inicia nenhum download. A VM terá acesso ao Drive montado durante a preparação. O Studio tenta desmontá-lo antes da geração. Se a desmontagem não for confirmada, encerre a VM no Colab.
-
-- A primeira preparação exige espaço no Drive, cerca de 33 GB para Z-Image Turbo, e pode levar mais tempo. As próximas reutilizam os arquivos safetensors compatíveis em **Meu Drive / SmellsLikeTech-AIHub-Modelos / sha256**. O Studio compara cada cópia com o SHA-256 oficial da revisão. Arquivos ausentes ou corrompidos são baixados do repositório do modelo.
-- O cache não preserva a VM, bibliotecas, mensagens ou resultados. Os arquivos ainda precisam ser lidos do Drive para a máquina nova. O tempo de transferência depende das cotas e da rede. Modelos com licença restrita continuam exigindo acesso. O cache do Ollama permanece local à VM.
-- Para liberar espaço, desmarque a opção e remova os pesos no Drive quando nenhuma sessão estiver usando a pasta. O backup do projeto é separado.
+Os pesos são baixados do Hugging Face a cada máquina nova. O cache de pesos no Google Drive, presente até a versão 1.5.1, foi removido: numa L4, em 22/12/2026, o Hugging Face entregou de 362 a 381 MB/s e a primeira leitura do Drive ficou entre 67 e 98 MB/s, sem contar a autorização. A pasta **Meu Drive / SmellsLikeTech-AIHub-Modelos**, criada por versões anteriores, não é mais usada e pode ser excluída.
 
 ### App Android (SLT Studio)
 
-O APK espelha o Studio do PC pela rede Wi-Fi local. Ele mostra saldo e taxa, conecta GPUs e troca modelos com o mesmo plano e confirmação do PC, acompanha cada etapa dos trabalhos, conversa com os modelos de código, gera imagens e vídeos com referência e salva o resultado na galeria. Ficam só no PC: senhas, tokens e chaves, cadastro 18+, contas Google, edição livre de arquivos, pareamento e atualização do Studio. Use as duas pontas na versão 1.5.1. Mínimo Android 10; testado no emulador Android 16 com a tela do POCO X7 Pro (1220 × 2712, 446 dpi).
+O APK espelha o Studio do PC pela rede Wi-Fi local. Ele mostra saldo e taxa, conecta GPUs e troca modelos com o mesmo plano e confirmação do PC, acompanha cada etapa dos trabalhos, conversa com os modelos de código, gera imagens e vídeos com referência e salva o resultado na galeria. Ficam só no PC: senhas, tokens e chaves, cadastro 18+, contas Google, edição livre de arquivos, pareamento e atualização do Studio. Use as duas pontas na versão 1.6.0. Mínimo Android 10; testado no emulador Android 16 com a tela do POCO X7 Pro (1220 × 2712, 446 dpi).
 
 1. No PC, abra **Vínculos → Celular** e clique em **Ligar ponte**. Se o Windows perguntar, permita apenas em **redes privadas**.
 2. Clique em **Parear celular**. O PC mostra o endereço, um código de 10 caracteres válido por 3 minutos e o início da impressão digital do certificado.
-3. Instale dist\SLT-Studio-1.5.1.apk no celular (permita a instalação de fontes desconhecidas para o app usado para abrir o arquivo). Abra **SLT Studio**, digite endereço, porta e código e toque em **Parear**.
+3. Instale dist\SLT-Studio-1.6.0.apk no celular (permita a instalação de fontes desconhecidas para o app usado para abrir o arquivo). Abra **SLT Studio**, digite endereço, porta e código e toque em **Parear**.
 
 **Chats.** A aba **Chats** mostra os mesmos chats do Studio do PC, do mais recente para o mais antigo, e se atualiza sozinha a cada 3 s. Um chat criado ou continuado no celular aparece no PC em até 5 s, e o que o PC gera aparece no celular. **＋ Novo** abre um chat comum. **🔒 Privado** abre um chat que fica só na memória do PC, ligado a este aparelho: não aparece no Studio do PC nem em outro celular e é descartado ao fechar o app, ao tocar em **Descartar**, ao desparear, ao desligar a ponte ou ao fechar o Studio. **Salvar** transforma o privado em chat comum, que passa a sincronizar. O botão **⋯** renomeia, troca o projeto, cria um subchat ou exclui o chat, com efeito também no PC. O chat privado exige o Studio do PC 1.3.1 ou mais novo; com um PC mais antigo o app avisa e não cria o chat.
 
@@ -260,6 +262,10 @@ pwsh -ExecutionPolicy Bypass -File .\start-hub.ps1
   pwsh -ExecutionPolicy Bypass -File .\scripts\install-agents.ps1 -IncludeP1
   ```
 - **Recuperação manual e desinstalação:** Consulte [docs/RECOVERY.md](file:///D:/SLT-Studio/docs/RECOVERY.md), [docs/ARCHITECTURE.md](file:///D:/SLT-Studio/docs/ARCHITECTURE.md) e [docs/SECURITY.md](file:///D:/SLT-Studio/docs/SECURITY.md).
+
+## Uso das imagens e dos vídeos
+
+Os vídeos gerados são para **uso não comercial** e servem de base para criação de conteúdo. Cada modelo tem a própria licença, e as informações dele no catálogo mostram se ela permite uso comercial. Usar o resultado fora da licença do modelo, inclusive em canal monetizado, é **por conta e risco de quem usa**. Este aviso não autoriza o que a licença do modelo proíbe.
 
 ## Licença
 
