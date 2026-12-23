@@ -248,61 +248,67 @@ def test_download_from_jupyter_root_and_integrity(studio, monkeypatch):
         receive(*args, "invalid", {"cancelled":False})
 
 
-def test_drive_confirmation_bound_to_one_attempt(studio):
-    import threading
+def test_ram_is_checked_before_connecting(studio):
     client, sup = studio
-    results = []
-    url = "/api/session/drive-confirm"
-    worker = threading.Thread(target=lambda: results.append(sup.wait_drive_confirmation(4)))
-    worker.start()
-    for _ in range(40):
-        attempt = client.get("/api/session/progress").json().get("drive_pending")
-        if attempt:
-            break
-        time.sleep(.04)
-    assert attempt
-    assert client.post(url, params={"attempt":"stale"}).status_code == 409
-    assert client.post(url, params={"attempt":attempt}, headers={"X-CSRF-Token":"invalid"}).status_code == 403
-    assert client.post(url, params={"attempt":attempt}).status_code == 200
-    assert client.post(url, params={"attempt":attempt}).status_code == 409
-    worker.join(4)
-    assert results == [True]
-    assert not sup.get_connection_progress()["drive_pending"]
+    plan = lambda **k: sup.plan_session(model_id="zai-org/CogVideoX-2b", duration_minutes=30, **k)
+    small = plan(gpu="T4")
+    assert not small["viable"] and "High-RAM" in " ".join(small["model_notes"])
+    assert plan(gpu="T4", high_mem=True)["model_compatible_estimate"] and plan(gpu="L4")["model_compatible_estimate"]
+    sup.stop_active_sessions()
+    refused = sup.start_session(profile_name="economico", gpu="T4", model_id="zai-org/CogVideoX-2b",
+                                is_first_smoke=True, explicit_human_approval=True)
+    assert not refused["ok"] and "High-RAM" in refused["error"]
 
 
-def test_drive_link_and_decision_bound_to_attempt(studio, monkeypatch):
-    import threading
+def test_connected_machine_with_little_ram_refuses_the_switch(studio, monkeypatch):
     client, sup = studio
-    opened = []
-    monkeypatch.setattr(sup, "_open_browser", lambda url: opened.append(url) or True)
-    link = "https://accounts.google.com/o/oauth2/auth?x=1"
-    results = []
-    worker = threading.Thread(target=lambda: results.append(sup.wait_drive_confirmation(4, link)))
-    worker.start()
-    for _ in range(40):
-        progress = client.get("/api/session/progress").json()
-        attempt = progress.get("drive_pending")
-        if attempt:
-            break
-        time.sleep(.04)
-    assert attempt and progress["drive_link_ready"] and "accounts.google" not in str(progress)
-    assert client.post("/api/session/drive-link", params={"attempt": "stale"}).status_code == 404
-    assert client.post("/api/session/drive-open", params={"attempt": "stale"}).status_code == 404
-    assert client.post("/api/session/drive-link", params={"attempt": attempt}).json() == {"url": link}
-    assert client.post("/api/session/drive-open", params={"attempt": attempt}).status_code == 200
-    assert opened == [link, link]
-    client.post("/api/session/drive-confirm", params={"attempt": attempt})
-    worker.join(4)
-    decision = []
-    worker = threading.Thread(target=lambda: decision.append(sup.wait_drive_decision("falhou", 4)))
-    worker.start()
-    for _ in range(40):
-        failed = client.get("/api/session/progress").json().get("drive_failed")
-        if failed:
-            break
-        time.sleep(.04)
-    assert client.post("/api/session/drive-decision", params={"attempt": "stale", "choice": "retry"}).status_code == 404
-    assert client.post("/api/session/drive-decision", params={"attempt": failed["attempt"], "choice": "x"}).status_code == 404
-    assert client.post("/api/session/drive-decision", params={"attempt": failed["attempt"], "choice": "retry"}).status_code == 200
-    worker.join(4)
-    assert decision == ["retry"]
+    active = sup.storage.get_active_managed_sessions()
+    monkeypatch.setattr(sup.storage, "get_active_managed_sessions", lambda: [{**active[0], "ram_total_mib": 12980}])
+    r = client.post(ROOT+"remote/switch-model", json={"model_id": "Lightricks/LTX-Video"})
+    assert r.status_code == 400 and "GiB de RAM" in r.json()["error"]
+
+
+def test_rating_after_generation(studio, tmp_path, monkeypatch):
+    client, sup = studio
+    mock_engine(sup, monkeypatch, "mp4")
+    model, path = "zai-org/CogVideoX-2b", str(tmp_path)
+    assert client.post(ROOT+"remote/switch-model", json={"model_id": model}).status_code == 200
+    media = {"model_id": model, "params": {}}
+
+    def generate(private):
+        tid = client.post(ROOT+"threads", json={"workspace": path, "private": private}).json()["id"]
+        r = client.post(ROOT+"chat", json=dict(thread_id=tid, workspace=path, message="um jardim", media=media))
+        assert r.status_code == 200, r.text
+        return tid, r.json()["messages"][-1]
+
+    tid, message = generate(False)
+    assert message["metrics"]["benchmark"]["score"] is None and message["metrics"]["benchmark"]["seconds"] >= 0
+    url = ROOT+f"threads/{tid}/media/{message['id']}/rating"
+    for bad in (0, 11, "8", 7.5, True):
+        assert client.post(url, json={"score": bad}).status_code == 422
+    assert client.post(url, json={"score": 7}).json()["benchmark"]["score"] == 7
+    assert client.post(url, json={"score": 9}).json()["benchmark"]["score"] == 9
+    shown = client.get(ROOT+"threads/"+tid).json()["messages"][-1]
+    assert shown["metrics"]["benchmark"]["score"] == 9
+    assert client.post(ROOT+f"threads/{tid}/media/999999/rating", json={"score": 5}).status_code == 404
+    item = next(m for m in client.get("/api/overview").json()["media"] if m["id"] == model)
+    assert item["local_benchmarks"][0]["score"] == 9
+    log = (sup.storage.logs_dir / "benchmark-midia.json").read_text(encoding="utf-8")
+    assert "jardim" not in log and tid not in log and '"nota": 9' in log
+    # Apagar a conversa não apaga o tempo nem a nota.
+    assert client.delete(ROOT+"threads/"+tid).status_code == 200
+    assert json.loads((sup.storage.logs_dir / "benchmark-midia.json").read_text(encoding="utf-8"))[0]["nota"] == 9
+
+    # Conversa privada também recebe nota, sem nada que a identifique.
+    tid, message = generate(True)
+    assert message["metrics"]["benchmark"]["score"] is None
+    url = ROOT+f"threads/{tid}/media/{message['id']}/rating"
+    assert client.post(url, json={"score": 5}, headers={"X-Studio-View": "b"*32}).status_code == 404
+    assert client.post(url, json={"score": 5}).json()["benchmark"]["score"] == 5
+    log = (sup.storage.logs_dir / "benchmark-midia.json").read_text(encoding="utf-8")
+    rows = json.loads(log)
+    assert [r["nota"] for r in rows] == [9, 5] and rows[0].keys() == rows[1].keys()
+    assert tid not in log and "tmp_" not in log and "priva" not in log and "jardim" not in log
+    with sup.storage.connect() as db:
+        assert db.execute("SELECT count(*) FROM studio_threads").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM generation_timings").fetchone()[0] <= 1

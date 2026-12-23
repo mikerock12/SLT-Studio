@@ -122,3 +122,18 @@ label.check input { width: 22px; min-height: 22px; flex: none; accent-color: var
 details summary { min-height: 40px; display: flex; align-items: center; color: var(--accent); font-size: 14px; }
 .pc-messages { max-height: 50vh; overflow-y: auto; }
 .model-info small { overflow-wrap: anywhere; }
+
+/* Nota de 1 a 10 depois de cada imagem ou vídeo */
+.rating { display: grid; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); white-space: normal; }
+.rating-title { font-size: 14px; }
+.rating-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.rating-button { min-height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.rating-button:hover, .rating-button:focus-visible, .rating-button.chosen { border-color: var(--accent); color: var(--accent); }
+.rating-button:disabled { opacity: .5; cursor: default; }
+.rating-note { font-size: 13px; color: var(--muted); }
+.rating-change { border: 0; padding: 10px 6px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* Duração do vídeo, no chat */
+.duration { display: grid; gap: 6px; padding: 4px 0 8px; }
+.duration-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.duration-button { min-width: 56px; min-height: 44px; padding: 0 12px; }

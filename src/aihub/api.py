@@ -16,10 +16,10 @@ from typing import Any, AsyncIterator, Literal
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from aihub.agents.registry import AgentRegistry, validate_workspace_path
-from aihub import ai_memory, engines, hf_access, preferences
+from aihub import ai_memory, benchmarks, engines, hf_access, preferences
 from aihub.mobile import MobileGateway
 from aihub.progress import public as public_progress
 from aihub.integrations import IntegrationsManager
@@ -71,11 +71,11 @@ class PlanRequest(BaseModel):
     gpu: str | None = None
     model_id: str | None = None
     duration_minutes: int = 60
+    high_mem: bool = False
     is_first_smoke: bool = False
 
 
 class StartSessionRequest(BaseModel):
-    drive_cache: bool = False
     profile: str = "equilibrado"
     gpu: str | None = None
     model_id: str | None = None
@@ -130,6 +130,10 @@ class MediaRequest(BaseModel):
     reference_mode: Literal["preserve", "reinterpret"] = "preserve"
     model_id: str
     params: dict[str, int | float] = Field(default_factory=dict)
+
+
+class MediaRating(BaseModel):
+    score: StrictInt = Field(ge=1, le=10)
 
 
 class ColabCodeRequest(BaseModel):
@@ -196,7 +200,6 @@ class ResolveActionRequest(BaseModel):
 
 
 class SwitchModelRequest(BaseModel):
-    drive_cache: bool = False
     model_id: str
     context_length: int = 16384
 
@@ -492,7 +495,8 @@ def create_dashboard_app(
 
         adult_ok = sup.adult_visible()
         models_info = [m.model_dump() for m in cfg.models if adult_ok or not m.adult]
-        media_visible = [m for m in media if adult_ok or not m.get("adult")]
+        measured = benchmarks.summary(sup.storage)
+        media_visible = [{**m, "local_benchmarks": measured.get(m["id"], [])} for m in media if adult_ok or not m.get("adult")]
         profiles_info = {k: v.model_dump() for k, v in cfg.profiles.items()}
         events = sup.storage.list_events(limit=40)
         sessions_hist = sup.storage.list_sessions(limit=15)
@@ -862,6 +866,7 @@ def create_dashboard_app(
             gpu=req.gpu,
             model_id=req.model_id,
             duration_minutes=req.duration_minutes,
+            high_mem=req.high_mem,
             is_first_smoke=req.is_first_smoke,
         )
         return sanitize_obj(plan)
@@ -883,7 +888,6 @@ def create_dashboard_app(
             gpu=req.gpu,
             model_id=req.model_id,
             high_mem=req.high_mem,
-            drive_cache=req.drive_cache,
             custom_context_length=req.context_length,
             is_first_smoke=req.is_first_smoke,
             explicit_human_approval=True,
@@ -907,7 +911,6 @@ def create_dashboard_app(
             gpu=req.gpu,
             model_id=req.model_id,
             high_mem=req.high_mem,
-            drive_cache=req.drive_cache,
             custom_context_length=req.context_length,
             is_first_smoke=req.is_first_smoke,
         )
@@ -916,32 +919,6 @@ def create_dashboard_app(
     @app.get("/api/session/progress")
     async def api_session_progress() -> dict[str, Any]:
         return sup.get_connection_progress()
-
-    @app.post("/api/session/drive-confirm")
-    async def api_drive_confirm(attempt: str):
-        if not sup.confirm_drive(attempt):
-            raise HTTPException(409, "Esta solicitação de montagem já expirou.")
-        return {"ok": True}
-
-    @app.post("/api/session/drive-open")
-    async def api_drive_open(attempt: str):
-        if not sup.drive_link(attempt):
-            raise HTTPException(404, "Esta solicitação de montagem já expirou.")
-        await asyncio.to_thread(sup.open_drive_link, attempt)
-        return {"ok": True}
-
-    @app.post("/api/session/drive-link")
-    async def api_drive_link(attempt: str):
-        url = sup.drive_link(attempt)
-        if not url:
-            raise HTTPException(404, "Esta solicitação de montagem já expirou.")
-        return {"url": url}
-
-    @app.post("/api/session/drive-decision")
-    async def api_drive_decision(attempt: str, choice: str):
-        if not sup.decide_drive(attempt, choice):
-            raise HTTPException(404, "Esta solicitação já expirou.")
-        return {"ok": True}
 
     def _media_item(model_id: str) -> dict[str, Any]:
         item = sup.media.get(model_id)
@@ -1254,6 +1231,14 @@ def create_dashboard_app(
         return Response(data, media_type="video/mp4" if ext == "mp4" else "image/png",
                         headers={"Cache-Control":"no-store", "Content-Disposition": f'inline; filename="studio-{message_id}.{ext}"'})
 
+    @app.post("/api/studio/threads/{thread_id}/media/{message_id}/rating")
+    def studio_rating(thread_id: str, message_id: int, req: MediaRating, request: Request):
+        view(request, thread_id)
+        try:
+            return {"ok": True, "benchmark": studio.rate_media(thread_id, message_id, req.score)}
+        except KeyError:
+            raise HTTPException(404, "Resultado sem registro de tempo.") from None
+
     @app.post("/api/studio/chat-async")
     async def api_studio_chat_async(req: StudioChatRequest, request: Request) -> JSONResponse:
         view(request, req.thread_id)
@@ -1310,7 +1295,7 @@ def create_dashboard_app(
 
         def _swap_worker() -> None:
             try:
-                studio.switch_remote_model(req.model_id, req.context_length, req.drive_cache)
+                studio.switch_remote_model(req.model_id, req.context_length)
                 sup._update_progress(
                     state="connected",
                     stage="ready",
@@ -1331,7 +1316,7 @@ def create_dashboard_app(
     @app.post("/api/studio/remote/switch-model")
     async def api_studio_switch_model(req: SwitchModelRequest) -> JSONResponse:
         try:
-            res = await asyncio.to_thread(studio.switch_remote_model, req.model_id, req.context_length, req.drive_cache)
+            res = await asyncio.to_thread(studio.switch_remote_model, req.model_id, req.context_length)
             return JSONResponse(content=sanitize_obj(res))
         except Exception as exc:
             return JSONResponse(status_code=400, content={"ok": False, "error": sanitize_text(str(exc))})

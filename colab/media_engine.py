@@ -15,9 +15,11 @@ from pathlib import Path
 PACKAGES = [
     "diffusers==0.43.0", "transformers==5.27.1", "accelerate==1.16.0",
     "huggingface-hub==2.7.0", "tokenizers==0.23.3", "safetensors==0.8.0",
-    "sentencepiece==0.2.3", "ftfy==6.3.1",
+    # O sentencepiece 0.2.3 exige protobuf 7.36 e o Colab carrega o 6.33 dele: o dicionário T5 do
+    # LTX-Video e do CogVideoX não abria em nenhuma GPU. A 0.2.1 não tem essa exigência.
+    "sentencepiece==0.2.1", "ftfy==6.3.1",
 ]
-VIDEO_PACKAGES = ["imageio==2.38.2", "imageio-ffmpeg==0.8.2"]
+VIDEO_PACKAGES = ["imageio==2.38.2", "imageio-ffmpeg==0.8.2", "gguf==0.17.1", "av==19.1.0"]
 ENV = Path("/content/.studio-media-121")
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 MAX_SIZE = 48 * 1024**2
@@ -168,11 +170,16 @@ class LoadProgress:
 class StepBar:
     """Substitui a barra do Diffusers: informa os passos que o pipeline realmente vai executar."""
 
+    # Vídeo longo sai em trechos: (trecho atual, quantos trechos).
+    part = (0, 1)
+
     def __init__(self, iterable=None, total=None):
         self.iterable = iterable
-        self.total = int(total if total is not None else len(iterable))
-        self.step = 0
-        emit_status("generate", step=0, total=self.total)
+        steps = int(total if total is not None else len(iterable))
+        index, count = StepBar.part
+        self.total = steps * count
+        self.step = steps * index
+        emit_status("generate", step=self.step, total=self.total)
 
     def __enter__(self):
         return self
@@ -229,7 +236,8 @@ def load_pipeline(cls, folder, **kw):
     except (ImportError, AttributeError):
         emit_status("load")
         return cls.from_pretrained(folder, **kw)
-    progress = LoadProgress(weights_bytes(folder))
+    absent = sum(weights_bytes(Path(folder) / name) for name, value in kw.items() if value is None)
+    progress = LoadProgress(max(0, weights_bytes(folder) - absent))
     progress.part("")
 
     def counted(*args, **kwargs):
@@ -262,6 +270,22 @@ def tree_bytes(folder):
             if not os.path.islink(os.path.join(root, name)):
                 total += st.st_size
     return total
+
+
+def drop_other_models(hub, keep):
+    """Apaga da máquina temporária os pesos dos outros modelos. Eles podem ser baixados de novo.
+
+    O Hugging Face guarda os arquivos prontos em uma pasta comum (hub/blobs): apagar só a pasta
+    do modelo não libera o disco.
+    """
+    hub = Path(hub)
+    for folder in hub.glob("models--*"):
+        if folder.name not in keep:
+            shutil.rmtree(folder, ignore_errors=True)
+    used = {path.resolve() for folder in hub.glob("models--*") for path in folder.rglob("*") if path.is_symlink()}
+    for path in (hub / "blobs").rglob("*"):
+        if path.is_file() and path.resolve() not in used:
+            path.unlink(missing_ok=True)
 
 
 def stream_command(args, stage, deadline, data, beat=3.0):
@@ -348,15 +372,24 @@ def prepare(video, deadline):
     marker.write_text(stamp)
 
 
-def options(kind, p):
+# Pipelines em que o pedido negativo só vale com orientação acima de 1.
+NEGATIVE_KINDS = {"StableDiffusionXLPipeline", "WanPipeline", "LTXPipeline", "CogVideoXPipeline"}
+
+
+def options(kind, p, negative=None):
     kwargs = dict(width=p["width"], height=p["height"], num_inference_steps=p["steps"])
     if kind.startswith("Qwen"):
-        kwargs.update(true_cfg_scale=p["cfg"], negative_prompt=" ")
+        kwargs["true_cfg_scale"] = p["cfg"]
+        # Qwen-Image 2.1 foi feito para CFG 1. Sem orientação, o pedido negativo é ignorado.
+        if p["cfg"] > 1:
+            kwargs["negative_prompt"] = negative or " "
     elif kind != "HunyuanVideo15Pipeline":
         kwargs["guidance_scale"] = p["cfg"]
+        if negative and p["cfg"] > 1 and kind in NEGATIVE_KINDS:
+            kwargs["negative_prompt"] = negative
     if "frames" in p:
         kwargs.update(num_frames=p["frames"], output_type="pil")
-    if kind == "LTXPipeline":
+    if kind.startswith("LTX"):
         kwargs["frame_rate"] = p["fps"]
     return kwargs
 
@@ -401,11 +434,52 @@ def available_ram():
 def weights_bytes(folder):
     """Bytes dos .safetensors da revisão (segue os links do snapshot para os blobs)."""
     total = 0
-    for path in Path(folder).rglob("*.safetensors"):
+    for path in weight_files(folder):
         try:
             total += path.stat().st_size
         except OSError:
             pass
+    return total
+
+
+FIXED_ARGUMENTS = {"timesteps", "decode_timestep", "decode_noise_scale", "image_cond_noise_scale"}
+
+
+def fixed_arguments(model):
+    """Argumentos que o fabricante fixou para um modelo destilado. Só nomes conhecidos."""
+    return {k: v for k, v in (model.get("fixed_arguments") or {}).items() if k in FIXED_ARGUMENTS}
+
+
+def weight_files(folder):
+    """Arquivos de pesos sem repetição: alguns modelos publicam a mesma parte em duas pastas."""
+    return {path.resolve(): path for path in sorted(Path(folder).rglob("*.safetensors"), reverse=True)}.values()
+
+
+def loaded_bytes(folder):
+    """Bytes dos pesos depois de convertidos para 16 bits, lidos do cabeçalho de cada arquivo.
+
+    Vários modelos são publicados em FP32 e ocupam metade disso na RAM. Usar o tamanho do
+    arquivo recusava máquinas em que o modelo cabe. O VAE do Wan continua em FP32.
+    """
+    total = 0
+    for path in weight_files(folder):
+        try:
+            with path.open("rb") as source:
+                size = int.from_bytes(source.read(8), "little")
+                if not 0 < size <= 100 * 1024**2:
+                    raise ValueError("cabeçalho inválido")
+                header = json.loads(source.read(size))
+            for name, tensor in header.items():
+                if name == "__metadata__":
+                    continue
+                start, end = tensor["data_offsets"]
+                half = tensor["dtype"] == "F32" and path.parent.name != "vae"
+                total += (end - start) // (2 if half else 1)
+        except (OSError, ValueError, KeyError, TypeError):
+            try:
+                total += path.stat().st_size
+            except OSError:
+                pass
     return total
 
 
@@ -423,7 +497,8 @@ def release_gpu():
         torch.cuda.ipc_collect()
 
 
-VALID_FRAMES = {"WanPipeline": 4, "LTXPipeline": 8, "HunyuanVideo15Pipeline": 4, "CogVideoXPipeline": 8}
+VALID_FRAMES = {"WanPipeline": 4, "LTXPipeline": 8, "LTXConditionPipeline": 8, "HunyuanVideo15Pipeline": 4, "CogVideoXPipeline": 8,
+                "LTX2Pipeline": 8}
 
 
 def fewer_frames(kind, frames):
@@ -433,20 +508,323 @@ def fewer_frames(kind, frames):
     return ((target - 1) // m) * m + 1
 
 
+# Quadros finais de um trecho que o seguinte recebe para continuar o movimento.
+OVERLAP = 17
+
+
+def segment_plan(frames, limit, step):
+    """(quantidade de trechos, quadros por trecho). Cada trecho novo repete OVERLAP quadros."""
+    if not limit or frames <= limit:
+        return 1, frames
+    count = 2
+    while True:
+        need = -(-(frames + OVERLAP * (count - 1)) // count)
+        length = -(-(need - 1) // step) * step + 1
+        if length <= limit:
+            return count, length
+        count += 1
+
+
+def video_condition(frames):
+    from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+    return LTXVideoCondition(video=frames, frame_index=0)
+
+
+def generate_long(pipe, text, args, seed, count, length):
+    """Gera em trechos: cada um começa com os últimos quadros do anterior."""
+    import torch
+    from types import SimpleNamespace
+    total, clip = args["num_frames"], []
+    try:
+        for index in range(count):
+            StepBar.part = (index, count)
+            part = {**args, "num_frames": length}
+            if clip:
+                part.pop("image", None)
+                part["conditions"] = [video_condition(clip[-OVERLAP:])]
+            generator = torch.Generator(device="cpu").manual_seed(seed + index)
+            made = pipe(**text, generator=generator, **part).frames[0]
+            clip.extend(made[OVERLAP:] if clip else made)
+    finally:
+        StepBar.part = (0, 1)
+    return SimpleNamespace(frames=[clip[:total]])
+
+
 def smaller_size(value):
     return max(256, int(value * 0.75) // 16 * 16)
+
+
+# --- Pedido em inglês para os modelos cujo leitor de texto só entende inglês ---
+
+TRANSLATOR = ("Helsinki-NLP/opus-mt-ROMANCE-en", "362fc13db55d61b97147439308fd5278e72c274b")
+_ROMANCE = set("""a o as os um uma uns umas de do da dos das em no na nos nas com sem por para pelo pela que e ou ao
+sobre entre esta está ela ele seu sua el la los las un una unos unas del al con sin y su en es son mujer hombre
+mulher homem gato cachorro perro fundo cima baixo lado frente atrás dentro fora olhando sentado sentada""".split())
+_ENGLISH = set("""the an of in on at with without and or is are to from by its her his their this that woman man
+background wearing holding sitting standing looking into over under near behind""".split())
+
+
+def needs_translation(text):
+    """Verdadeiro quando o pedido parece português ou espanhol. Na dúvida, não mexe."""
+    words = re.findall(r"[^\W\d_]+", re.sub(r'["“”][^"“”]*["“”]', " ", text.lower()))
+    romance = sum(w in _ROMANCE for w in words) + sum(bool(re.search("[ãõçáéíóúâêôñ]", w)) for w in words)
+    return romance > sum(w in _ENGLISH for w in words)
+
+
+def adult_terms(text):
+    """Moça e rapaz são adultos, mas o tradutor escreve "young girl" e "young boy"."""
+    if re.search(r"(?<!\d)(1[0-7]|[1-9])\s*anos\b", text, re.IGNORECASE):
+        return text
+    for pattern, word in ((r"moça(s?)", "mulher"), (r"garota(s?)(?= jove(?:m|ns)\b)", "mulher"),
+                          (r"rapaz(es)?", "homem")):
+        plural = {"mulher": "mulheres", "homem": "homens"}[word]
+        text = re.sub(rf"\b{pattern}\b" if "(?=" not in pattern else rf"\b{pattern}",
+                      lambda m: plural if m[1] else word, text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(uma|a|da|na) jovem(?=[,.;]| (?:de|com|em|que|na|no)\b|$)", r"\1 mulher jovem", text, flags=re.IGNORECASE)
+    return re.sub(r"\b(um|o|do|no) jovem(?=[,.;]| (?:de|com|em|que|na|no)\b|$)", r"\1 homem jovem", text, flags=re.IGNORECASE)
+
+
+def translate(text, run):
+    """Traduz por frases com `run(lista) -> lista`. O texto entre aspas chega intacto ao modelo."""
+    quotes = []
+
+    def hide(match):
+        quotes.append(match[1])
+        return f"QX{len(quotes)}"
+
+    # O tradutor lê "ao fundo" como profundidade. As outras formas saem certas.
+    text = re.sub(r"\bao fundo\b", "no plano de fundo", text, flags=re.IGNORECASE)
+    text = adult_terms(text)
+    masked = re.sub(r'["“”]([^"“”]+)["“”]', hide, text)
+    parts = [p for p in re.split(r"(?<=[.!?;])\s+|\n+", masked) if p.strip()]
+    out = " ".join(run(parts)).strip()
+    for number, quote in enumerate(quotes, 1):
+        token = f"QX{number}"
+        # O tradutor pode perder a marca. O texto pedido nunca some.
+        out = re.sub(rf"\b{token}\b", lambda _: f'"{quote}"', out) if re.search(rf"\b{token}\b", out) else \
+            f'{out}, with the text "{quote}"'
+    return out
+
+
+def english_prompt(prompt):
+    """Traduz na CPU da própria VM. Nada sai do Colab. Falha na tradução mantém o pedido original."""
+    if not needs_translation(prompt):
+        return prompt
+    emit_status("translate")
+    try:
+        import torch
+        from huggingface_hub import snapshot_download
+        from transformers import MarianMTModel, MarianTokenizer
+        repo, rev = TRANSLATOR
+        folder = snapshot_download(repo, revision=rev, allow_patterns=["*.json", "*.spm", "model.safetensors"])
+        tokenizer = MarianTokenizer.from_pretrained(folder)
+        model = MarianMTModel.from_pretrained(folder, use_safetensors=True).eval()
+
+        def run(parts):
+            batch = tokenizer(parts, return_tensors="pt", padding=True, truncation=True, max_length=480)
+            with torch.inference_mode():
+                ids = model.generate(**batch, num_beams=4, max_new_tokens=480)
+            return tokenizer.batch_decode(ids, skip_special_tokens=True)
+        return translate(prompt, run) or prompt
+    except Exception:
+        return prompt
+
+
+def token_chunks(ids, bos, eos, count=None):
+    """Blocos de 77 posições (75 do pedido). O CLIP cortaria tudo depois do primeiro."""
+    blocks = [ids[i:i + 75] for i in range(0, len(ids), 75)] or [[]]
+    while count and len(blocks) < count:
+        blocks.append([])
+    return [[bos, *block, eos] + [eos] * (75 - len(block)) for block in blocks]
+
+
+def exceeds_clip(pipe, prompt):
+    tokenizer = getattr(pipe, "tokenizer", None)
+    return bool(tokenizer) and len(tokenizer(prompt, add_special_tokens=False, truncation=False,
+                                             verbose=False).input_ids) > 75
+
+
+def long_prompt_sdxl(pipe, prompt, negative):
+    """Codifica o pedido inteiro no SDXL, em blocos, sem o limite de 77 posições."""
+    import torch
+    device = pipe._execution_device
+    tokenizers, encoders = (pipe.tokenizer, pipe.tokenizer_2), (pipe.text_encoder, pipe.text_encoder_2)
+
+    def words(tokenizer, text):
+        return tokenizer(text, add_special_tokens=False, truncation=False, verbose=False).input_ids
+
+    ids = [[words(t, text) for t in tokenizers] for text in (prompt, negative or "")]
+    count = max(1, *((len(x) + 74) // 75 for pair in ids for x in pair))
+    result = []
+    for pair in ids:
+        columns, pooled = [], None
+        for index, (tokenizer, encoder) in enumerate(zip(tokenizers, encoders)):
+            blocks = token_chunks(pair[index], tokenizer.bos_token_id, tokenizer.eos_token_id, count)
+            if index:  # O segundo tokenizador completa os blocos com 0, e não com o fim de texto.
+                size = len(pair[index])
+                blocks = [b[:min(75, max(0, size - 75 * n)) + 2] for n, b in enumerate(blocks)]
+                blocks = [b + [tokenizer.pad_token_id] * (77 - len(b)) for b in blocks]
+            output = encoder(torch.tensor(blocks, device=device), output_hidden_states=True)
+            states = output.hidden_states[-2]
+            columns.append(states.reshape(1, -1, states.shape[-1]))
+            if index:
+                pooled = output[0][:1]
+        result.append((torch.cat(columns, dim=-1), pooled))
+    (embeds, pooled), (negative_embeds, negative_pooled) = result
+    return dict(prompt_embeds=embeds, pooled_prompt_embeds=pooled, negative_prompt_embeds=negative_embeds,
+                negative_pooled_prompt_embeds=negative_pooled)
+
+
+# O que o pipeline base precisa quando o transformer vem de um arquivo GGUF separado.
+BASE_FILES = ["model_index.json", "scheduler/*", "tokenizer/*", "text_encoder/*", "vae/*", "transformer/config.json"]
+
+
+def single_file(model, local=True):
+    """Caminho do transformer GGUF na VM. Ao baixar, confere o SHA-256 do conteúdo; ao gerar, só o tamanho."""
+    from huggingface_hub import hf_hub_download
+
+    item = model["transformer_file"]
+    path = Path(hf_hub_download(item["repo"], item["file"], revision=item["revision"], local_files_only=local))
+    if path.stat().st_size != item["bytes"]:
+        raise Failure("weights")
+    if not local:
+        with path.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != item["sha256"]:
+                raise Failure("weights")
+    return path
+
+
+# O codificador de texto vem de outro repositório, em 16 bits e com metade do tamanho.
+AUDIO_FILES = [*(f for f in BASE_FILES if f != "text_encoder/*"), "connectors/*", "audio_vae/*", "vocoder/*"]
+TEXT_FILES = ["config.json", "generation_config.json", "model*.safetensors", "model.safetensors.index.json"]
+
+
+def base_files(model):
+    return AUDIO_FILES if model.get("audio") else BASE_FILES
+
+
+def encode_text(job):
+    """Processo separado: o codificador de texto ocupa cerca de 25 GB de RAM, devolvidos quando ele termina."""
+    import accelerate
+    import torch
+    from diffusers import LTX2Pipeline
+    from huggingface_hub import snapshot_download
+    from transformers import Gemma3ForConditionalGeneration
+
+    model = job["model"]
+    emit_status("load", part="text_encoder")
+    source = model["text_encoder"]
+    weights = snapshot_download(source["repo"], revision=source["revision"], allow_patterns=TEXT_FILES, local_files_only=True)
+    encoder = Gemma3ForConditionalGeneration.from_pretrained(weights, dtype=torch.bfloat16, local_files_only=True).eval()
+    pipe = LTX2Pipeline.from_pretrained(
+        cached_pipeline(model["repo"], model["revision_digest"]), text_encoder=encoder, local_files_only=True,
+        **dict.fromkeys(("transformer", "vae", "audio_vae", "vocoder", "connectors", "processor")))
+    accelerate.cpu_offload(encoder, torch.device("cuda"))
+    emit_status("text")
+    with torch.no_grad():
+        embeds, mask, *_ = pipe.encode_prompt(prompt=job["prompt"], do_classifier_free_guidance=False,
+                                              device=torch.device("cuda"), dtype=torch.bfloat16)
+    torch.save((embeds.cpu(), mask.cpu()), job["target"])
+    return {"ready": True}
+
+
+def encoded_text(job):
+    """Pede o texto codificado ao processo separado. O arquivo é temporário e some depois da leitura."""
+    import torch
+    target = Path("/content/.studio-text.pt")
+    child = {"inside": True, "stage": "text", "model": job["model"], "prompt": job["prompt"],
+             "timeout": job["timeout"], "target": str(target)}
+    result = {"error": "worker", "stage": "text"}
+    try:
+        with subprocess.Popen([sys.executable, "-c", job["source"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8") as proc:
+            proc.stdin.write(json.dumps(child))
+            proc.stdin.close()
+            for line in proc.stdout:
+                if line.startswith("STUDIO_PROGRESS:"):
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                elif line.startswith("STUDIO_MEDIA:"):
+                    result = json.loads(line.partition(":")[2])
+        if "error" in result:
+            raise Failure(result.pop("error"), **result)
+        embeds, mask = torch.load(target, weights_only=True)
+        return {"prompt_embeds": embeds.cuda(), "prompt_attention_mask": mask.cuda()}
+    finally:
+        target.unlink(missing_ok=True)
+
+
+def quantized_ltx2(model, folder, dtype):
+    """Abre o GGUF do LTX-2.3. O texto chega codificado, sem o codificador na memória."""
+    from diffusers import GGUFQuantizationConfig, LTX2VideoTransformer3DModel
+    from diffusers.loaders import single_file_model
+
+    emit_status("load", part="transformer")
+    entry = single_file_model.SINGLE_FILE_LOADABLE_CLASSES["LTX2VideoTransformer3DModel"]
+    original = entry["checkpoint_mapping_fn"]
+    # O conversor do Diffusers 0.43 não renomeia duas peças novas da versão 2.3.
+    entry["checkpoint_mapping_fn"] = lambda checkpoint, **kw: {
+        key.replace("prompt_adaln_single", "prompt_adaln"): value for key, value in original(checkpoint, **kw).items()}
+    try:
+        core = LTX2VideoTransformer3DModel.from_single_file(
+            str(single_file(model)), config=str(folder), subfolder="transformer", torch_dtype=dtype,
+            quantization_config=GGUFQuantizationConfig(compute_dtype=dtype))
+    finally:
+        entry["checkpoint_mapping_fn"] = original
+    return {"transformer": core, "text_encoder": None, "tokenizer": None, "processor": None}
+
+
+def audio_arguments():
+    """Ajustes do modelo destilado: oito passos fixos, sem orientação extra na imagem nem no som."""
+    from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
+    return dict(sigmas=DISTILLED_SIGMA_VALUES, num_inference_steps=len(DISTILLED_SIGMA_VALUES), guidance_scale=1.0,
+                stg_scale=0.0, modality_scale=1.0, guidance_rescale=0.0, audio_guidance_scale=1.0,
+                audio_stg_scale=0.0, audio_modality_scale=1.0, audio_guidance_rescale=0.0)
+
+
+def louder(audio, peak=0.9, most=4.0):
+    """O som sai baixo. Aumenta até 12 dB, sem estourar."""
+    top = float(audio.abs().max())
+    return audio * min(most, peak / top) if 0 < top < peak else audio
+
+
+def quantized_transformer(model, folder, dtype):
+    """Abre o GGUF como transformer do Wan e dispensa o segundo especialista do pipeline base."""
+    from diffusers import GGUFQuantizationConfig, WanTransformer3DModel
+
+    emit_status("load", part="transformer")
+    core = WanTransformer3DModel.from_single_file(
+        str(single_file(model)), config=str(folder), subfolder="transformer", torch_dtype=dtype,
+        quantization_config=GGUFQuantizationConfig(compute_dtype=dtype))
+    return {"transformer": core, "transformer_2": None, "boundary_ratio": None}
 
 
 def generate_generic(cls, folder, kind, dtype, kw, free, job):
     import torch
     ref = job["model"].get("reference") if job.get("reference") else None
     # Os pesos passam pela RAM da VM antes da GPU. Sem RAM, o processo morre sem aviso (saída 137).
-    need, avail = weights_bytes(folder), available_ram()
+    quantized = job["model"].get("transformer_file")
+    audio = job["model"].get("audio")
+    text = None
+    if audio:
+        dtype = torch.bfloat16
+        text = encoded_text(job)
+    need = loaded_bytes(folder) + (quantized["bytes"] if quantized else 0)
+    avail = available_ram()
     if avail is not None and need > avail * 0.95:
         raise Failure("ram", need_gib=round(need / 1024**3, 1), free_gib=round(avail / 1024**3, 1))
+    if quantized:
+        kw = {**kw, **(quantized_ltx2 if audio else quantized_transformer)(job["model"], folder, dtype)}
     pipe = load_pipeline(cls, folder, dtype=dtype, local_files_only=True, **kw)
+    if quantized and not audio:
+        # Modelo destilado para poucos passos: Euler com deslocamento fixo.
+        from diffusers import FlowMatchEulerDiscreteScheduler
+        pipe.scheduler = FlowMatchEulerDiscreteScheduler(shift=quantized["shift"])
     track_pipeline(pipe)
-    if hasattr(pipe.vae, "enable_tiling"):
+    # Decodificar em blocos economiza VRAM, mas deixa emendas visíveis em imagens. Até cerca de
+    # 1024 × 1024 a imagem inteira cabe; se faltar memória, a segunda tentativa usa os blocos.
+    if hasattr(pipe.vae, "enable_tiling") and ("frames" in job["params"] or
+                                               job["params"]["width"] * job["params"]["height"] > 1_200_000):
         pipe.vae.enable_tiling()
     if kind == "WanPipeline":
         pipe.vae.to(dtype=torch.float32)
@@ -456,7 +834,8 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
     # Pesos grandes precisam de offload por camada. O processo libera a GPU ao sair.
     largest = max((m.num_parameters() for m in pipe.components.values()
                    if hasattr(m, "num_parameters")), default=0)
-    sequential = largest * 2 > (free - 5) * 1024**3
+    # O GGUF já é compacto e não aceita offload por camada.
+    sequential = not quantized and largest * 2 > (free - 5) * 1024**3
     if sequential:
         pipe.enable_sequential_cpu_offload()
     else:
@@ -467,15 +846,32 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
     # 3) menos quadros (vídeo) ou resolução 25% menor (imagem). Cada mudança é avisada.
     for attempt in range(3):
         generator = torch.Generator(device="cpu").manual_seed(p["seed"])
-        args = options(kind, p)
+        args = options(kind, p, job["model"].get("negative_prompt"))
         args.update(reference_kwargs(job["model"], job, (p["width"], p["height"])))
+        args.update(fixed_arguments(job["model"]))
+        if audio:
+            args.update(audio_arguments())
+            if "image" in args:
+                args["image_crf"] = 33  # Compressão usada no treino do modelo.
+        if "timesteps" in args:
+            args.pop("num_inference_steps", None)
         if ref and ref["pipeline"] == "StableDiffusionXLImg2ImgPipeline":
             # O img2img do SDXL usa o tamanho da imagem, já ajustada a largura × altura.
             args.pop("width")
             args.pop("height")
         try:
             with torch.inference_mode():
-                output = pipe(prompt=job["prompt"], generator=generator, **args)
+                if kind == "StableDiffusionXLPipeline" and exceeds_clip(pipe, job["prompt"]):
+                    text = long_prompt_sdxl(pipe, job["prompt"], args.pop("negative_prompt", ""))
+                elif not audio:
+                    text = {"prompt": job["prompt"]}
+                count, length = segment_plan(p.get("frames", 0), job["model"].get("segment_frames"), VALID_FRAMES.get(kind, 1))
+                if count > 1:
+                    output = generate_long(pipe, text, args, p["seed"], count, length)
+                else:
+                    output = pipe(**text, generator=generator, **args)
+            if audio:
+                output.sample_rate = pipe.vocoder.config.output_sampling_rate
             return output, p, degraded
         except Exception as exc:
             if not is_oom(exc):
@@ -486,7 +882,7 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
         release_gpu()
         emit_status("retry_memory")
         if attempt == 0:
-            if not sequential:
+            if not sequential and not quantized:
                 if hasattr(pipe, "remove_all_hooks"):
                     pipe.remove_all_hooks()
                 pipe.enable_sequential_cpu_offload()
@@ -494,8 +890,9 @@ def generate_generic(cls, folder, kind, dtype, kw, free, job):
             for name in ("enable_attention_slicing",):
                 if hasattr(pipe, name):
                     getattr(pipe, name)()
-            if hasattr(pipe.vae, "enable_slicing"):
-                pipe.vae.enable_slicing()
+            for name in ("enable_slicing", "enable_tiling"):
+                if hasattr(pipe.vae, name):
+                    getattr(pipe.vae, name)()
             degraded.append("economia de memória")
         elif "frames" in p and p["frames"] > VALID_FRAMES.get(kind, 1) + 1:
             p["frames"] = fewer_frames(kind, p["frames"])
@@ -626,111 +1023,6 @@ def generate_z(folder, job, device, dtype):
     return output
 
 
-import threading as _threading
-COPIED = [0]
-COPIED_LOCK = _threading.Lock()
-
-
-def copy_weight(source, destination, expected, size):
-    """Só publica o arquivo completo, validado contra o SHA-256 da revisão oficial."""
-    import uuid
-
-    if source.stat().st_size != size:
-        return False
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(destination.parent).free < size + 512 * 1024**2:
-        raise Failure("drive_space")
-    tmp = destination.with_name(uuid.uuid4().hex + ".part")
-    digest = hashlib.sha256()
-    try:
-        with source.open("rb") as inp, tmp.open("xb") as out:
-            for chunk in iter(lambda: inp.read(8 * 1024**2), b""):
-                digest.update(chunk)
-                out.write(chunk)
-                with COPIED_LOCK:
-                    COPIED[0] += len(chunk)
-        if digest.hexdigest() != expected:
-            return False
-        tmp.replace(destination)
-        return True
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-DRIVE_MOUNT = Path("/content/drive")
-
-
-def drive_root():
-    # DriveFS pode expor o nome com ou sem espaço. Nunca crie a raiz da conta.
-    if not os.path.ismount(DRIVE_MOUNT):
-        raise Failure("drive_mount")
-    for name in ("MyDrive", "My Drive", "Meu Drive"):
-        path = DRIVE_MOUNT / name
-        if path.is_dir() and path.resolve().is_relative_to(DRIVE_MOUNT.resolve()):
-            return path
-    raise Failure("drive_root")
-
-
-def sync_weights(repo, rev, files, *, restore):
-    from huggingface_hub import HfApi, constants
-    from huggingface_hub.file_download import repo_folder_name
-
-    root = drive_root()
-    cache = root / "SmellsLikeTech-AIHub-Modelos" / "sha256"
-    snapshot = Path(constants.HF_HUB_CACHE) / repo_folder_name(repo_id=repo, repo_type="model") / "snapshots" / rev
-    info = HfApi().model_info(repo, revision=rev, files_metadata=True)
-    if info.sha != rev:
-        raise Failure("weights")
-    count = 0
-    pending = {}
-    for entry in info.siblings:
-        name = entry.rfilename
-        if name not in files or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.safetensors", name):
-            continue
-        sha = entry.lfs.sha256 if entry.lfs else ""
-        if not re.fullmatch("[0-9a-f]{64}", sha) or not entry.size:
-            continue
-        local, saved = snapshot / name, cache / (sha + ".safetensors")
-        if restore:
-            if not local.exists() and saved.is_file():
-                pending[name] = (saved, local, sha, entry.size)
-        elif local.is_file() and (not files[name] or not saved.exists() or saved.stat().st_size != entry.size):
-            pending[name] = (local, saved, sha, entry.size)
-    if pending:
-        start = COPIED[0]
-        PROGRESS.start("drive_restore" if restore else "drive_save",
-                       sum(item[3] for item in pending.values()), lambda: COPIED[0] - start)
-    try:
-        return count + _copy_pending(pending, files, restore)
-    finally:
-        if pending:
-            PROGRESS.stop()
-
-
-def _copy_pending(pending, files, restore):
-    from concurrent.futures import ThreadPoolExecutor
-    count = 0
-    if pending and not restore:
-        for name, item in pending.items():
-            if not copy_weight(*item):
-                raise Failure("weights")
-            count += 1
-        return count
-    if pending:
-        # Duas leituras do Drive por vez. Comece pelos maiores para evitar
-        # uma última transferência grande sem outra cópia em paralelo.
-        names = sorted(pending, key=lambda name: pending[name][3], reverse=True)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = pool.map(lambda name: copy_weight(*pending[name]), names)
-            for name, valid in zip(names, results):
-                if valid:
-                    count += 1
-                else:
-                    # Uma cópia danificada será substituída após baixar o original.
-                    files[name] = False
-    return count
-
-
 def cached_pipeline(repo, revision):
     from huggingface_hub import hf_hub_download
 
@@ -766,44 +1058,70 @@ def run(job):
             HfApi().auth_check(repo_id=repo, repo_type="model")
         from huggingface_hub import snapshot_download
         # Consulta apenas metadados. Exclui pesos duplicados da raiz e variantes alternativas.
-        files = snapshot_download(repo, revision=rev, dry_run=True,
-                                  allow_patterns=["*/*.safetensors", "*/*.json", "tokenizer/merges.txt", "model_index.json"])
+        quantized = model.get("transformer_file")
+        files = snapshot_download(repo, revision=rev, dry_run=True, allow_patterns=base_files(model) if quantized else [
+            "*/*.safetensors", "*/*.json", "tokenizer/merges.txt", "model_index.json"])
         needed = sum((f.file_size or 0) for f in files if f.will_download and
                      (not f.filename.endswith(".safetensors") or
                       (".fp16." in f.filename) == ("variant" in kw)))
-        if shutil.disk_usage("/content").free < needed + 3 * 1024**3:
-            return {"error": "disk"}
-        weights = {f.filename: True for f in files if f.filename.endswith(".safetensors")
-                   and (".fp16." in f.filename) == ("variant" in kw)}
+        extra = 0
+        if quantized:
+            from huggingface_hub import try_to_load_from_cache
+            if not isinstance(try_to_load_from_cache(quantized["repo"], quantized["file"], revision=quantized["revision"]), str):
+                extra = quantized["bytes"]
+        reader = model.get("text_encoder")
+        if reader:
+            extra += sum(f.file_size or 0 for f in snapshot_download(
+                reader["repo"], revision=reader["revision"], dry_run=True, allow_patterns=TEXT_FILES) if f.will_download)
         from huggingface_hub import constants
         from huggingface_hub.file_download import repo_folder_name
-        repo_cache = Path(constants.HF_HUB_CACHE) / repo_folder_name(repo_id=repo, repo_type="model")
-        restored = saved = 0
-        if job.get("drive_cache"):
-            try:
-                restored = sync_weights(repo, rev, weights, restore=True)
-            except OSError:
-                raise Failure("drive") from None
-        # Bytes que ainda faltam após a restauração do Drive; a contagem vem do disco da VM.
-        baseline = tree_bytes(repo_cache)
+        hub = Path(constants.HF_HUB_CACHE)
+        repo_cache = hub / repo_folder_name(repo_id=repo, repo_type="model")
+        caches = [repo_cache]
+        if quantized:
+            caches.append(hub / repo_folder_name(repo_id=quantized["repo"], repo_type="model"))
+        if reader:
+            caches.append(hub / repo_folder_name(repo_id=reader["repo"], repo_type="model"))
+        space = needed + extra + 3 * 1024**3
+        if shutil.disk_usage("/content").free < space:
+            drop_other_models(hub, {c.name for c in caches})
+            if shutil.disk_usage("/content").free < space:
+                return {"error": "disk"}
+        # Bytes que faltam nesta máquina; a contagem vem do disco da VM. Cada arquivo pronto sai da
+        # pasta do modelo e vai para a pasta comum.
+        caches.append(hub / "blobs")
+        baseline = sum(map(tree_bytes, caches))
         remaining = max(0, needed - sum(f.file_size or 0 for f in files if f.will_download and
                                         (repo_cache / "snapshots" / rev / f.filename).is_file()))
-        PROGRESS.start("download", remaining, lambda: tree_bytes(repo_cache) - baseline)
+        PROGRESS.start("download", remaining + extra, lambda: sum(map(tree_bytes, caches)) - baseline)
         try:
-            folder = cls.download(repo, **kw)
+            if quantized:
+                folder = snapshot_download(repo, revision=rev, allow_patterns=base_files(model))
+                single_file(model, local=False)
+                if reader:
+                    snapshot_download(reader["repo"], revision=reader["revision"], allow_patterns=TEXT_FILES)
+            else:
+                folder = cls.download(repo, **kw)
+        except Failure:
+            raise
         except Exception as exc:
             raise Failure(classify(str(exc), "download"), stage="download", type=type(exc).__name__) from None
         finally:
             PROGRESS.stop()
         if not (Path(folder) / "model_index.json").is_file():
             return {"error": "weights"}
-        if job.get("drive_cache"):
-            try:
-                saved = sync_weights(repo, rev, weights, restore=False)
-            except OSError:
-                raise Failure("drive") from None
-        return {"ready": True, "restored": restored, "saved": saved}
+        return {"ready": True}
 
+    translated = ""
+    if model.get("prompt_language") == "en":
+        text = english_prompt(job["prompt"])
+        if text != job["prompt"]:
+            # O filtro do PC viu o pedido original. Confere também o texto que o modelo vai ler.
+            scope = {"__name__": "content_guard"}
+            exec(compile(job["guard"], "content_guard", "exec"), scope)
+            if scope["check_prompt"](text, adult_model=bool(model.get("adult"))):
+                return {"error": "refused"}
+            job["prompt"] = translated = text
     if job.get("reference"):
         if not model.get("reference"):
             return {"error": "reference"}
@@ -824,7 +1142,12 @@ def run(job):
         if "frames" in p:
             from diffusers.utils import export_to_video
             emit_status("encode")
-            export_to_video(output.frames[0], str(dst), fps=p["fps"], macro_block_size=1)
+            if model.get("audio"):
+                from diffusers.utils import encode_video
+                encode_video(output.frames[0], fps=p["fps"], audio=louder(output.audio[0].float().cpu()),
+                             audio_sample_rate=output.sample_rate, output_path=str(dst))
+            else:
+                export_to_video(output.frames[0], str(dst), fps=p["fps"], macro_block_size=1)
         else:
             emit_status("save")
             output.images[0].save(dst, format="PNG")
@@ -832,7 +1155,7 @@ def run(job):
             dst.unlink()
             return {"error": "size"}
         return {"sha256": hashlib.sha256(dst.read_bytes()).hexdigest(), "bytes": dst.stat().st_size,
-                "degraded": degraded}
+                "degraded": degraded, "size": [p["width"], p["height"], p.get("frames")], **({"prompt_en": translated[:4000]} if translated else {})}
     except Exception:
         dst.unlink(missing_ok=True)
         raise
@@ -852,7 +1175,7 @@ def main():
                 prepare(job["model"]["category"] == "Vídeo", deadline)
             if not PYTHON.is_file():
                 raise Failure("venv")
-            source = job.pop("source")
+            source = job["source"] if job["model"].get("audio") else job.pop("source")
             job["inside"] = True
             output = stream_command([str(PYTHON), "-c", source], "worker", deadline,
                                     json.dumps(job).encode())
@@ -865,7 +1188,7 @@ def main():
             token = job.pop("hf_token", None)
             if token:
                 os.environ["HF_TOKEN"] = token
-            result = run(job)
+            result = encode_text(job) if job.get("stage") == "text" else run(job)
     except Failure as exc:
         result = exc.report
     except Exception as exc:

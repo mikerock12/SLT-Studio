@@ -1,7 +1,9 @@
 (() => {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
 
-  const GPU_VRAM_GIB = { T4: 15.0, L4: 22.5, G4: 24.0, A100: 40.0, H100: 80.0 };
+  const GPU_VRAM_GIB = Object.fromEntries(Object.entries(SltShared.MACHINES).map(([k, v]) => [k, v.vram]));
+  const modelFit = (m, gpu) => SltShared.fit(m, gpu || document.getElementById("sel-gpu").value,
+    document.getElementById("sel-shape").value === "high_mem");
 
   const GPU_BEST_MODEL = {
     T4: "qwen3.5:9b",
@@ -80,21 +82,6 @@
     const progCard = document.getElementById("live-progress-card");
 
     const pState = prog?.state || "idle";
-    const confirmDrive = document.getElementById("btn-drive-confirm");
-    confirmDrive.classList.toggle("hidden", !prog?.drive_pending);
-    const failed = prog?.drive_failed;
-    for (const id of ["btn-drive-open", "btn-drive-copy"])
-      document.getElementById(id).classList.toggle("hidden", !(prog?.drive_pending && prog.drive_link_ready));
-    document.getElementById("drive-help").classList.toggle("hidden", !prog?.drive_pending);
-    for (const id of ["btn-drive-retry", "btn-drive-skip"]) {
-      const button = document.getElementById(id);
-      button.classList.toggle("hidden", !failed);
-      button.dataset.attempt = failed?.attempt || "";
-    }
-    if (prog?.drive_pending && confirmDrive.dataset.attempt !== prog.drive_pending) {
-      confirmDrive.dataset.attempt = prog.drive_pending;
-      confirmDrive.disabled = false;
-    }
 
     if (pState === "connecting" || pState === "switching_model") {
       dot.classList.remove("online");
@@ -126,8 +113,7 @@
         const gb = n => (n / (1024 ** 3)).toLocaleString("pt-BR", {minimumFractionDigits:2, maximumFractionDigits:2});
         const share = Math.min(100, 100 * (prog.bytes_done || 0) / prog.bytes_total)
           .toLocaleString("pt-BR", {minimumFractionDigits:1, maximumFractionDigits:1});
-        const phase = {download:"Hugging Face", drive_restore:"Drive → VM", drive_save:"VM → Drive"}[prog.download_phase] || "Download";
-        document.getElementById("prog-bytes").textContent = `📦 ${phase}: ${gb(prog.bytes_done || 0)} / ${gb(prog.bytes_total)} GB (${share}%)`;
+        document.getElementById("prog-bytes").textContent = `📦 Hugging Face: ${gb(prog.bytes_done || 0)} / ${gb(prog.bytes_total)} GB (${share}%)`;
         document.getElementById("prog-speed").textContent = `🚀 Velocidade: ${Number(prog.speed_mbps || 0).toLocaleString("pt-BR", {maximumFractionDigits:1})} MB/s`;
       } else {
         document.getElementById("prog-bytes").textContent = `📦 Etapa: ${prog.stage || "preparação"}`;
@@ -185,37 +171,6 @@
         bannerTxt.innerHTML = `<strong>DESCONECTADO DO GOOGLE COLAB</strong> — Escolha GPU e modelo para iniciar uma sessão supervisionada.`;
       }
     }
-  }
-
-  document.getElementById("btn-drive-confirm").onclick = async e => {
-    const button = e.currentTarget;
-    button.disabled = true;
-    try {
-      await api("/api/session/drive-confirm?attempt=" + encodeURIComponent(button.dataset.attempt), "POST", {});
-    } catch (err) {
-      button.disabled = false;
-      notify(err.message, true);
-    }
-  };
-
-  document.getElementById("btn-drive-open").onclick = async () => {
-    try {
-      await api("/api/session/drive-open?attempt=" + encodeURIComponent(document.getElementById("btn-drive-confirm").dataset.attempt), "POST", {});
-    } catch (err) { notify(err.message, true); }
-  };
-  document.getElementById("btn-drive-copy").onclick = async () => {
-    try {
-      const res = await api("/api/session/drive-link?attempt=" + encodeURIComponent(document.getElementById("btn-drive-confirm").dataset.attempt), "POST", {});
-      await navigator.clipboard.writeText(res.url);
-      notify("Link copiado. Cole numa janela com a conta do Colab.");
-    } catch (err) { notify(err.message, true); }
-  };
-  for (const [id, choice] of [["btn-drive-retry", "retry"], ["btn-drive-skip", "skip"]]) {
-    document.getElementById(id).onclick = async e => {
-      try {
-        await api("/api/session/drive-decision?attempt=" + encodeURIComponent(e.currentTarget.dataset.attempt) + "&choice=" + choice, "POST", {});
-      } catch (err) { notify(err.message, true); }
-    };
   }
 
   function startProgressPolling() {
@@ -293,8 +248,8 @@
   });
 
   // --- Compatibilidade GPU x Modelo & Estimativa Instantânea ---
-  const useDrive = id => !!overview?.media?.some(m => m.id === id) && !!overview.model_settings?.[id]?.drive_cache;
   const selectedModel = () => selectedMedia() || overview?.models?.find(m => m.id === el("sel-model").value);
+  const MACHINE_NAMES = ["T4", "L4", "A100", "H100", "G4"];
   const selectedMedia = () => overview?.media?.find(m => m.id === el("sel-model").value);
   const originalPlaceholder = document.getElementById("inp-chat").placeholder;
   function populateModelsForGpu() {
@@ -310,7 +265,7 @@
     }
 
     selModel.replaceChildren();
-    for (const group of studioCatalog(overview, vramAvail)) {
+    for (const group of studioCatalog(overview, vramAvail, m => modelFit(m).ok)) {
       const node = document.createElement("optgroup");
       node.label = group.label;
       for (const item of group.items) node.append(new Option(item.label,item.id));
@@ -364,7 +319,7 @@
   }
   function openModels() {
     if (!overview) return;
-    const list = el("model-list"), select = el("sel-model"), vram = GPU_VRAM_GIB[el("sel-gpu").value] || 15;
+    const list = el("model-list"), select = el("sel-model");
     list.replaceChildren();
     for (const group of select.querySelectorAll("optgroup")) {
       list.append(Object.assign(document.createElement("div"), {className: "model-group", textContent: group.label}));
@@ -383,9 +338,9 @@
         for (const r of SltShared.reads(m).list) {
           if (r.on) icons.append(Object.assign(document.createElement("span"), {textContent: r.icon, title: r.text}));
         }
-        const fits = m.min_free_vram_gib <= vram;
-        size.className = fits ? "" : "warn";
-        size.textContent = (fits ? "" : "⚠ ") + m.min_free_vram_gib + " GiB";
+        const fit = modelFit(m);
+        size.className = fit.ok ? "" : "warn";
+        size.textContent = (fit.ok ? "" : "⚠ ") + fit.text;
         row.append(name, icons, size);
         row.onmouseenter = row.onfocus = () => drawModelInfo(m);
         row.onclick = () => {
@@ -574,25 +529,26 @@
       if (media) {
         const title = document.createElement("h2"), text = document.createElement("p");
         title.textContent = media.name;
-        text.textContent = media.category + " · " + media.defaults.width + " × " + media.defaults.height +
-          (media.defaults.frames ? " · " + media.defaults.frames + " quadros" : "") +
+        const size = {...media.defaults, ...preferences(media.id)};
+        text.textContent = media.category + " · " + size.width + " × " + size.height +
           ". Escreva uma descrição no campo abaixo. O resultado aparece nesta conversa.";
         preview.replaceChildren(title,text);
       }
     }
     syncComposer();
     if (!modelObj) return;
-    const vramAvail = GPU_VRAM_GIB[gpu] || 15.0;
-    if (modelObj.min_free_vram_gib <= vramAvail) {
+    const fit = modelFit(modelObj, gpu);
+    if (fit.ok) {
       badge.textContent = `Estimativa · ${gpu}`;
       badge.className = "compat-ok";
     } else {
-      badge.textContent = `⛔ Exige ${modelObj.min_free_vram_gib} GiB`;
+      badge.textContent = "⛔ " + fit.text;
       badge.className = "compat-warn";
     }
   }
 
   document.getElementById("sel-gpu").addEventListener("change", () => populateModelsForGpu());
+  document.getElementById("sel-shape").addEventListener("change", () => populateModelsForGpu());
   document.getElementById("sel-model").addEventListener("change", updateCompatibilityHint);
 
   // --- Carregamento Geral do Estado ---
@@ -930,11 +886,26 @@
     }
   });
 
+  let drawnDuration = "";
+  function syncDuration(media) {
+    const box = el("duration-box"), session = overview?.active_session;
+    const gpu = session?.model_id === media?.id && MACHINE_NAMES.find(g => String(session.gpu || "").includes(g)) || el("sel-gpu").value;
+    const view = media && SltShared.durations(media, preferences(media.id), gpu);
+    const key = view ? media.id + JSON.stringify(view) : "";
+    box.hidden = !view;
+    if (key === drawnDuration) return;
+    drawnDuration = key;
+    box.replaceChildren(...(view ? [SltShared.durationBox(view, async frames => {
+      await saveSettings(media.id, {...preferences(media.id), frames});
+      syncComposer();
+    })] : []));
+  }
   function syncComposer() {
     const busy = pending.has(currentThreadId) || tasks.has(currentThreadId);
     const privacy = isPrivate(currentThreadId);
     el("btn-cancel-chat").classList.toggle("hidden", !tasks.has(currentThreadId));
     const media = selectedMedia();
+    syncDuration(media);
     const file = attachments.get(currentThreadId);
     el("btn-send-chat").disabled = busy || readingFile || (!media && !activeWorkspace);
     el("attach-file").disabled = busy || readingFile;
@@ -1500,6 +1471,7 @@
             <div class="msg-content">${formatMarkdownLite(m.content)}</div>
             ${met.media_error ? '<button class="btn btn-secondary" data-restore="'+index+'">Recuperar descrição</button>' : ""}
             ${["png","mp4"].includes(met.media) ? '<div class="studio-media" data-id="'+Number(m.id)+'" data-ext="'+met.media+'">Carregando…</div>' : ""}
+            ${met.media && met.benchmark ? '<div data-rating="'+index+'"></div>' : ""}
             ${actionsHtml}
             ${footerHtml}
           </div>
@@ -1519,6 +1491,14 @@
       };
     });
     stream.querySelectorAll(".studio-media").forEach(box => showMedia(box,currentThreadId));
+    const ratingThread = currentThreadId;
+    stream.querySelectorAll("[data-rating]").forEach(slot => {
+      const m = messages[Number(slot.dataset.rating)];
+      slot.replaceWith(SltShared.ratingBox(m.metrics.benchmark, async score => {
+        const saved = await api(threadUrl(ratingThread) + "/media/" + m.id + "/rating", "POST", {score});
+        m.metrics.benchmark = saved.benchmark;
+      }));
+    });
     stream.querySelectorAll("[data-act-id]").forEach(btn => {
       btn.addEventListener("click", async () => {
         const id = currentThreadId;
@@ -1577,6 +1557,7 @@
         gpu,
         model_id: modelId,
         duration_minutes: 60,
+        high_mem: shape === "high_mem",
         is_first_smoke: false,
       });
 
@@ -1590,12 +1571,6 @@
         <div><strong>Estimativa de Uso (60 min):</strong> ~${plan.projected_ccu} CCU (Teto da sessão: ${plan.session_cap_ccu} CCU)</div>
         ${(plan.reasons || []).concat(plan.model_notes || []).map(r => `<div class="warning-note">• ${escapeHtml(r)}</div>`).join("")}
       `;
-      if (useDrive(modelId)) {
-        const notice = document.createElement("div");
-        notice.className = "warning-note";
-        notice.textContent = "Cache de pesos ativo. A VM terá acesso ao Google Drive durante a preparação. Autorize no navegador. Para desativar, abra Ajustes.";
-        el("modal-summary").append(notice);
-      }
       document.getElementById("confirm-modal").classList.remove("hidden");
     } catch (err) {
       notify(err.message, true);
@@ -1616,7 +1591,6 @@
         gpu,
         model_id: modelId,
         high_mem: highMem,
-        drive_cache: useDrive(modelId),
         context_length: ctx,
         is_first_smoke: smoke,
         confirmed: true,
@@ -1684,9 +1658,8 @@
     const modelId = document.getElementById("sel-model").value;
     const ctx = parseInt(document.getElementById("sel-ctx").value, 10);
     try {
-      if (useDrive(modelId) && !confirm("Autorizar acesso da VM ao Google Drive durante a preparação dos pesos?")) return;
       const res = await api("/api/studio/remote/switch-model-async", "POST", {
-        model_id:modelId, context_length:ctx, drive_cache:useDrive(modelId)
+        model_id:modelId, context_length:ctx
       });
       if (res.progress) {
         renderConnectionBannerAndProgress(overview?.active_session, overview?.budget, res.progress);
@@ -1897,7 +1870,7 @@
   // Preferências numéricas por modelo. Nunca armazenar mensagens, caminhos ou fluxos.
   // Ficam no PC, para valerem também no celular.
   const preferences = id => overview?.model_settings?.[id] || {};
-  const mediaSettings = id => Object.fromEntries(Object.entries(preferences(id)).filter(([k]) => k !== "drive_cache"));
+  const mediaSettings = preferences;
   async function saveSettings(id, values) {
     overview.model_settings = (await api("/api/preferences/models", "POST", {model_id: id, values})).model_settings;
   }
@@ -1907,7 +1880,6 @@
     for (const id of new Set(old.map(k => k.replace(/^studio-(model-v1\/|drive-cache:)/, "")))) {
       try {
         const values = JSON.parse(localStorage.getItem("studio-model-v1/" + id) || "{}");
-        if (localStorage.getItem("studio-drive-cache:" + id) === "1") values.drive_cache = 1;
         if (modelById(id) && !overview.model_settings?.[id] && Object.keys(values).length) await saveSettings(id, values);
         localStorage.removeItem("studio-model-v1/" + id);
         localStorage.removeItem("studio-drive-cache:" + id);
@@ -1930,17 +1902,16 @@
     const isChat = el("category").value === "Chat";
     candidate = [...overview.models, ...overview.media].find(m => m.id === el("catalog-model").value);
     el("model-form").hidden = !candidate;
-    el("drive-options").hidden = isChat || !candidate;
-    el("drive-cache").checked = !reset && !!candidate && useDrive(candidate.id);
     const box = el("model-card");
     box.replaceChildren();
     if (!candidate) { box.textContent = "Nenhum modelo nesta faixa. Desmarque o filtro de VRAM para ver todos."; return; }
     const m = candidate;
     const gpu = el("machine").value;
-    const fit = m.min_free_vram_gib <= GPU_VRAM_GIB[gpu];
-    box.textContent = (fit ? "Candidato para " : "Acima da VRAM de ") + gpu + " · " + m.min_free_vram_gib +
+    const fit = modelFit(m, gpu);
+    box.textContent = (fit.ok ? "Candidato para " + gpu : fit.text + " na " + gpu) + " · " + m.min_free_vram_gib +
       " GiB livres estimados · " + m.quantization + "\n" + m.license + " · " + (m.tested_state === "untested" ? "Não testado" : m.tested_state) +
       "\nPesos de referência ≈ " + m.download_size_gb + " GB · " + (isChat ? "Ollama" : "Diffusers no Colab") +
+      SltShared.benchmarks(m).map(([k, v]) => "\n" + k + ": " + v).join("") +
       "\n" + (m.note || "") + (isChat ? " O supervisor limita a saída conforme a sessão." : " Ajustes opcionais. Os pesos ficam na máquina temporária.") + "\n";
     const ref = document.createElement("a");
     ref.href = m.official_source;
@@ -1977,9 +1948,9 @@
     select.replaceChildren();
     const options = type === "Chat" ? overview.models : overview.media.filter(m => m.category === type);
     for (const m of options) {
-      const fit = m.min_free_vram_gib <= GPU_VRAM_GIB[gpu];
-      if (!fit && el("fits").checked) continue;
-      select.add(new Option((fit ? "" : "⚠ ") + (m.name || m.id) + " · " + m.min_free_vram_gib + " GiB", m.id));
+      const fit = modelFit(m, gpu);
+      if (!fit.ok && el("fits").checked) continue;
+      select.add(new Option((fit.ok ? "" : "⚠ ") + (m.name || m.id) + " · " + fit.text, m.id));
     }
     if (Array.from(select.options).some(o => o.value === preferred)) select.value = preferred;
     drawSettings();
@@ -2061,7 +2032,6 @@
   el("model-form").onsubmit = async e => {
     e.preventDefault();
     const values = formValues();
-    if (candidate.category && el("drive-cache").checked) values.drive_cache = 1;
     try { await saveSettings(candidate.id, values); }
     catch (err) { el("catalog-status").textContent = err.message; return; }
     if (!overview.active_session) el("sel-gpu").value = el("machine").value;

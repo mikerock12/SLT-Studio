@@ -117,7 +117,7 @@ class FakeColabBackend(ColabBackend):
         if script_path.name == "probe.py":
             return (
                 True,
-                '{"gpus":[{"name":"Tesla T4","memory_total_mib":15360,"memory_free_mib":14900}],"ram_total_mib":12980,"disk_free_gib":78.5}',
+                '{"gpus":[{"name":"Tesla T4","memory_total_mib":15360,"memory_free_mib":14900}],"ram_total_mib":52224,"disk_free_gib":78.5}',
                 "",
             )
         return True, '{"ok": true, "tool_calling_verified": true}', ""

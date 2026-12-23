@@ -30,7 +30,7 @@
           <option value="T4">NVIDIA T4 · 15 GiB</option>
           <option value="L4" selected>NVIDIA L4 · 22,5 GiB</option>
           <option value="A100">NVIDIA A100 · 40 GiB</option>
-          <option value="G4">NVIDIA G4 · 24 GiB</option>
+          <option value="G4">NVIDIA G4 · 95 GiB</option>
           <option value="H100">NVIDIA H100 · 80 GiB</option>
         </select>
       </div>
@@ -327,14 +327,6 @@
         <div id="prog-steps" class="progress-steps-grid"></div>
 
         <div class="row-end mt-10">
-          <div id="drive-help" class="hidden" style="flex:1">
-            <small>Use a mesma conta Google do Colab (Google AI Pro). Se o Chrome abrir outra conta, troque de conta na página ou cole o link numa janela anônima. Depois clique em Já autorizei.</small>
-          </div>
-          <button type="button" id="btn-drive-open" class="btn hidden">Abrir autorização</button>
-          <button type="button" id="btn-drive-copy" class="btn hidden">Copiar link</button>
-          <button type="button" id="btn-drive-retry" class="btn btn-primary hidden">Tentar de novo</button>
-          <button type="button" id="btn-drive-skip" class="btn hidden">Continuar sem cache</button>
-          <button type="button" id="btn-drive-confirm" class="btn btn-primary hidden">Já autorizei</button>
           <button id="btn-cancel-connect" class="btn btn-xs btn-danger">✕ Cancelar Conexão e Liberar GPU</button>
         </div>
       </div>
@@ -379,6 +371,7 @@
           <button type="button" class="btn btn-secondary" id="remove-attachment">Remover</button>
         </div>
         <div id="composer-error" role="alert"></div>
+        <div id="duration-box" hidden></div>
         <textarea id="inp-chat" autocomplete="off" spellcheck="false" rows="3" placeholder="Peça para explorar arquivos, explicar código, criar funcionalidades ou propor edições com Diff... (Enter envia, Shift+Enter quebra linha)"></textarea>
         <div class="composer-footer">
           <button type="button" class="btn btn-secondary" id="attach-file">📎 Anexar</button>
@@ -485,10 +478,6 @@
     <div id="model-card"></div>
     <form id="model-form">
       <div id="params"></div>
-      <div id="drive-options" class="mt-12" hidden>
-        <label><input id="drive-cache" type="checkbox"> Reutilizar pesos pelo Google Drive</label>
-        <p class="small-note">A VM terá acesso ao Drive durante a preparação. Autorize no navegador quando solicitado. Só os pesos são copiados para SmellsLikeTech-AIHub-Modelos. A transferência consome tempo de GPU e espaço no Drive.</p>
-      </div>
       <div class="row-end mt-12"><button type="button" id="reset-model" class="btn">Padrões</button>
         <button class="btn btn-primary">Salvar ajustes</button></div>
     </form>

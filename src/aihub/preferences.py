@@ -36,7 +36,25 @@ DEFAULTS: dict[str, Any] = {
     "models": {},
 }
 MODEL_FIELDS = {"temperature", "top_p", "max_tokens", "context", "steps", "cfg", "width", "height",
-                "seed", "frames", "fps", "drive_cache"}
+                "seed", "frames", "fps"}
+
+
+# Padrões antigos do catálogo que estavam errados. Quem só salvou os ajustes sem mudar esses
+# números passa a usar o padrão novo; qualquer valor diferente é escolha da pessoa e fica.
+SUPERSEDED = {"Qwen/Qwen-Image-2.1": {"steps": 40, "cfg": 4, "width": 1024, "height": 1024},
+              "Wan-AI/Wan2.2-TI2V-5B": {"steps": 30, "cfg": 5, "width": 832, "height": 480, "frames": 33}}
+
+
+def _drop_superseded(models: dict[str, Any]) -> dict[str, Any]:
+    result = {}
+    for model_id, values in models.items():
+        # O cache de pesos no Drive saiu na 1.6.0; ignore a escolha antiga.
+        values = {k: v for k, v in values.items() if k != "drive_cache"}
+        old = SUPERSEDED.get(model_id)
+        if old and all(values.get(k) == v for k, v in old.items()):
+            values = {k: v for k, v in values.items() if k not in old}
+        result[model_id] = values
+    return result
 
 
 def _path(settings) -> Path:
@@ -51,7 +69,7 @@ def load(settings) -> dict[str, Any]:
         if isinstance(stored, dict):
             for key, value in stored.items():
                 if key == "models" and isinstance(value, dict):
-                    data[key] = {k: v for k, v in value.items() if isinstance(v, dict)}
+                    data[key] = _drop_superseded({k: v for k, v in value.items() if isinstance(v, dict)})
                 elif key in data and isinstance(value, dict):
                     data[key].update({k: v for k, v in value.items() if k in data[key]})
     except (OSError, ValueError):
@@ -95,6 +113,8 @@ def update(settings, section: str, value: dict[str, Any]) -> dict[str, Any]:
 
 def set_model(settings, model_id: str, values: dict[str, Any]) -> dict[str, Any]:
     """Guarda os ajustes numéricos de um modelo. Vazio volta aos padrões."""
+    # Um celular ainda não atualizado pode mandar a opção antiga.
+    values = {k: v for k, v in values.items() if k != "drive_cache"}
     if set(values) - MODEL_FIELDS or not all(
             isinstance(v, (int, float)) and not isinstance(v, bool) and -1 <= v <= 2 ** 32 for v in values.values()):
         raise ValueError("Ajuste de modelo inválido.")
@@ -112,7 +132,7 @@ def generation_values(settings, model_id: str, *, media: bool) -> dict[str, Any]
     saved = load(settings)["models"].get(model_id) or {}
     chat = ("temperature", "top_p", "max_tokens")
     return {k: v for k, v in saved.items()
-            if (k not in (*chat, "context", "drive_cache") if media else k in chat)}
+            if (k not in (*chat, "context") if media else k in chat)}
 
 
 # --- Cadastro local (nome e data de nascimento), cifrado com DPAPI ---------------------

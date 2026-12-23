@@ -163,7 +163,6 @@
     $("btn-switch").hidden = !active || active.model_id === m?.id;
     $("btn-plan").hidden = $("gpu-label").hidden = !!active;
   }
-  const VRAM = {T4: 15, L4: 22.5, G4: 24, A100: 40, H100: 80};
   function modelLabel(button, m, prefix = "") {
     button.replaceChildren(make("span", {className: "model-name", textContent: prefix + (m ? m.name : "Escolha um modelo")}),
       make("span", {className: "model-icons", textContent: m ? S.icons(m) : ""}));
@@ -184,16 +183,17 @@
     drawSettings(m);
   }
   function pickModel(onPick) {
-    const vram = status?.session?.vram_total_mib ? status.session.vram_total_mib / 1024 : VRAM[$("sel-gpu").value] || 15;
+    const s = status?.session;
+    const live = s?.vram_total_mib ? {vram: s.vram_total_mib / 1024, ram: s.ram_total_mib ? s.ram_total_mib / 1024 : 0} : null;
     const nodes = [];
     for (const cat of ["Chat", "Imagem", "Vídeo"]) {
       nodes.push(make("h3", {textContent: cat === "Chat" ? "Código e chat" : cat}));
       for (const m of models.filter(x => x.category === cat)) {
-        const fits = m.min_free_vram_gib <= vram;
+        const fit = S.fit(m, $("sel-gpu").value, !!$("sel-ram").value, live);
         const row = make("button", {type: "button", className: "model-row"},
           make("span", {className: "model-name", textContent: m.name}),
           make("span", {className: "model-icons", textContent: S.icons(m)}),
-          make("small", {className: fits ? "muted" : "warn", textContent: (fits ? "" : "⚠ ") + m.min_free_vram_gib + " GiB"}));
+          make("small", {className: fit.ok ? "muted" : "warn", textContent: (fit.ok ? "" : "⚠ ") + fit.text}));
         row.onclick = () => { $("sheet").close(); onPick(m); };
         nodes.push(row);
       }
@@ -214,8 +214,6 @@
   function drawSettings(m, values = settings[m.id] || {}) {
     $("settings-form").replaceChildren(...Object.entries(m.defaults || {}).filter(([k]) => FIELDS[k]).map(([k, v]) =>
       make("label", {textContent: FIELDS[k]}, make("input", {name: k, type: "number", step: "any", inputMode: "decimal", value: values[k] ?? v}))));
-    $("drive-label").hidden = m.category === "Chat";
-    $("set-drive").checked = !!values.drive_cache;
   }
   async function saveModelSettings(values) {
     const m = media();
@@ -228,7 +226,6 @@
   $("btn-settings-save").onclick = () => {
     const values = Object.fromEntries([...$("settings-form").querySelectorAll("input")].map(i => [i.name, Number(i.value)]));
     if ([...$("settings-form").querySelectorAll("input")].some(i => i.value === "" || !Number.isFinite(Number(i.value)))) return toast("Preencha todos os ajustes com números.", true);
-    if ($("set-drive").checked && media().category !== "Chat") values.drive_cache = 1;
     saveModelSettings(values);
   };
   $("btn-settings-reset").onclick = () => saveModelSettings({});
@@ -262,9 +259,6 @@
       const has = p.bytes_total > 0;
       $("p-bytes").textContent = has ? `${gb(p.bytes_done)} / ${gb(p.bytes_total)} GB` : (p.stage || "");
       $("p-speed").textContent = has ? nf(p.speed_mbps || 0, 1) + " MB/s" : "";
-      $("p-drive").hidden = !p.drive_pending && !p.drive_failed;
-      $("btn-drive-ok").hidden = !p.drive_pending;
-      $("btn-drive-again").hidden = $("btn-drive-skip").hidden = !p.drive_failed;
     }
     const conn = $("conn");
     conn.textContent = busy ? (p.state === "switching_model" ? "Trocando " : "Conectando ") + cv.headline : s ? s.gpu + " ativa" : "Sem GPU";
@@ -284,12 +278,6 @@
     }
   }
 
-  const drive = (path, query) => async () => {
-    try { await pc("POST", "session/drive-" + path + "?" + new URLSearchParams(query())); refresh(); } catch (err) { fail(err); }
-  };
-  $("btn-drive-ok").onclick = drive("confirm", () => ({attempt: status.progress.drive_pending}));
-  $("btn-drive-again").onclick = drive("decision", () => ({attempt: status.progress.drive_failed?.attempt || "", choice: "retry"}));
-  $("btn-drive-skip").onclick = drive("decision", () => ({attempt: status.progress.drive_failed?.attempt || "", choice: "skip"}));
   $("btn-probe").onclick = async () => {
     const box = $("vm-box");
     box.hidden = false;
@@ -609,6 +597,8 @@
             row.append(again);
           }
           div.append(row);
+          if (m.metrics?.benchmark) div.append(S.ratingBox(m.metrics.benchmark,
+            score => pc("POST", `studio/threads/${tid}/media/${m.id}/rating`, {score})));
         }
         return div;
       }));
@@ -696,8 +686,22 @@
     return models.find(m => m.id === id && m.category !== "Chat");
   }
   const activeModel = () => models.find(m => m.id === status?.session?.model_id);
+  let drawnDuration = "";
+  function syncDuration(m) {
+    const gpu = ["T4", "L4", "A100", "H100", "G4"].find(g => String(status?.session?.gpu || "").includes(g)) || "";
+    const view = m && S.durations(m, settings[m.id] || {}, gpu), key = view ? m.id + JSON.stringify(view) : "";
+    $("duration-box").hidden = !view;
+    if (key === drawnDuration) return;
+    drawnDuration = key;
+    $("duration-box").replaceChildren(...(view ? [S.durationBox(view, async frames => {
+      settings = (await pc("POST", "preferences/models", {model_id: m.id, values: {...settings[m.id], frames}})).model_settings;
+      if (media()?.id === m.id) drawSettings(m);
+      syncDuration(m);
+    })] : []));
+  }
   function syncComposer() {
     const m = activeMedia(), model = activeModel(), can = S.reads(model);
+    syncDuration(m);
     // Sempre visível. Cinza quando o modelo lê só texto; o toque explica o motivo.
     $("ref-pick").classList.toggle("off", !can.any);
     $("ref-pick").setAttribute("aria-disabled", String(!can.any));

@@ -119,6 +119,14 @@ def test_model_settings_are_validated_and_split(tmp_path):
     cfg = SimpleNamespace(storage=SimpleNamespace(state_dir=tmp_path))
     preferences.set_model(cfg, "m", {"steps": 12, "temperature": 0.3, "drive_cache": 1, "context": 8192})
     assert preferences.generation_values(cfg, "m", media=True) == {"steps": 12}
+    assert "drive_cache" not in preferences.load(cfg)["models"]["m"]
+    # O padrão antigo do Qwen 2.1 dá lugar ao novo; valores escolhidos pela pessoa ficam.
+    old = {"steps": 40, "cfg": 4, "width": 1024, "height": 1024, "seed": 7}
+    preferences.set_model(cfg, "Qwen/Qwen-Image-2.1", old)
+    assert preferences.generation_values(cfg, "Qwen/Qwen-Image-2.1", media=True) == {"seed": 7}
+    preferences.set_model(cfg, "Qwen/Qwen-Image-2.1", {**old, "steps": 20})
+    assert preferences.generation_values(cfg, "Qwen/Qwen-Image-2.1", media=True)["steps"] == 20
+    preferences.set_model(cfg, "Qwen/Qwen-Image-2.1", {})
     assert preferences.generation_values(cfg, "m", media=False) == {"temperature": 0.3}
     for bad in ({"comando": 1}, {"steps": True}, {"steps": 2 ** 40}):
         with pytest.raises(ValueError):

@@ -47,7 +47,6 @@ default_profile = "equilibrado"
 preferred_transport = "auto" # auto: tenta ssh_tunnel loopback oficial, fallback colab_exec
 tunnel_local_port = 11436
 remote_ollama_port = 11434
-enable_drive_cache = false
 
 [local]
 ollama_base_url = "http://127.0.0.1:11434"

@@ -31,7 +31,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from aihub import preferences
+from aihub import benchmarks, preferences
 from aihub.settings import sanitize_obj, sanitize_text
 from aihub.storage import apply_local_user_acl, to_utc_iso
 
@@ -247,12 +247,13 @@ class MobileGateway:
         return sanitize_obj({k: progress.get(k) for k in (
             "state", "stage", "percent", "detail", "eta_seconds", "bytes_done", "bytes_total", "speed_mbps",
             "download_phase", "model_id", "requested_gpu", "detected_gpu", "elapsed_seconds", "signal_age_seconds",
-            "machine", "steps", "drive_pending", "drive_failed", "drive_link_ready")})
+            "machine", "steps")})
 
     def catalog(self) -> list[dict[str, Any]]:
         # Modelos uncensored só aparecem depois da confirmação de maioridade feita no PC.
         adult_ok = self.sup.adult_visible()
-        common = ("id", "min_free_vram_gib", "download_size_gb", "license", "quantization", "note", "adult")
+        common = ("id", "min_free_vram_gib", "min_ram_gib", "download_size_gb", "license", "commercial_use", "quantization", "note", "adult")
+        measured = benchmarks.summary(self.sup.storage)
         media, chat = [], []
         for m in self.sup.media.values():
             if m.get("adult") and not adult_ok:
@@ -260,18 +261,20 @@ class MobileGateway:
             ref = {} if m.get("adult") else m.get("reference") or {}
             media.append({**{k: m.get(k) for k in common}, "category": m["category"], "gated": bool(m.get("gated")),
                           "name": m["name"] + (" · uncensored" if m.get("adult") else ""), "defaults": m["defaults"],
-                          "reference": bool(ref), "first_frame": bool(ref.get("first_frame"))})
+                          "benchmarks": m.get("benchmarks") or [], "durations": m.get("durations") or [], "audio": bool(m.get("audio")), "segment_frames": m.get("segment_frames"),
+                          "local_benchmarks": measured.get(m["id"], []), "reference": bool(ref), "first_frame": bool(ref.get("first_frame"))})
         for m in self.settings.models:
             if m.adult and not adult_ok:
                 continue
-            chat.append({**{k: getattr(m, k) for k in common}, "category": "Chat", "vision": m.vision,
+            chat.append({**{k: getattr(m, k, None) for k in common}, "category": "Chat", "vision": m.vision,
                          "name": (m.display_name or m.id) + (" · uncensored" if m.adult else ""),
                          "defaults": {"temperature": 0.1, "top_p": 0.95, "max_tokens": 4096, "context": 16384}})
         return media + chat
 
     def plan(self, gpu: str, model_id: str, minutes: int = 60, high_mem: bool = False) -> dict[str, Any]:
         """Simula o custo e devolve um plano de uso único, que a pessoa precisa confirmar."""
-        result = sanitize_obj(self.sup.plan_session(gpu=gpu, model_id=model_id, duration_minutes=minutes))
+        result = sanitize_obj(self.sup.plan_session(gpu=gpu, model_id=model_id, duration_minutes=minutes,
+                                                  high_mem=high_mem))
         result["plan_id"] = self.remember_plan({"gpu": gpu, "model_id": model_id, "high_mem": high_mem,
                                                 "viable": result.get("viable")})
         return result
@@ -284,8 +287,7 @@ class MobileGateway:
             raise ValueError("O plano não cabe no orçamento ou na GPU escolhida.")
         saved = preferences.load(self.settings)["models"].get(plan["model_id"]) or {}
         extra = {"custom_context_length": int(saved["context"])} if saved.get("context") else {}
-        res = self.sup.start_session_async(gpu=plan["gpu"], model_id=plan["model_id"], high_mem=plan["high_mem"],
-                                           drive_cache=bool(saved.get("drive_cache")), **extra)
+        res = self.sup.start_session_async(gpu=plan["gpu"], model_id=plan["model_id"], high_mem=plan["high_mem"], **extra)
         self.sup.storage.log_event("INFO", "mobile", f"Sessão {plan['gpu']} solicitada {origin}.")
         return res
 
@@ -298,7 +300,7 @@ class MobileGateway:
 
         def worker():
             try:
-                self.studio.switch_remote_model(model_id, int(saved.get("context") or 16384), bool(saved.get("drive_cache")))
+                self.studio.switch_remote_model(model_id, int(saved.get("context") or 16384))
                 sup._update_progress(state="connected", stage="ready", percent=100.0,
                                      detail=f"Modelo {model_id} pronto.", eta_seconds=0)
             except Exception as exc:
@@ -373,7 +375,7 @@ PANEL_ROUTES = {
     "GET": (r"session/progress", r"studio/threads", r"studio/threads/\w+", r"studio/chat-progress", r"studio/projects",
             r"engines", r"engines/provider-models", r"preferences", r"memory/status", r"hf/status", r"sync/status",
             r"colab/account/stats", r"integrations/status"),
-    "POST": (r"usage/manual", r"session/drive-(confirm|link|decision)", r"studio/threads", r"studio/threads/\w+/(rename|save)",
+    "POST": (r"usage/manual", r"studio/threads", r"studio/threads/\w+/(rename|save)", r"studio/threads/\w+/media/\d+/rating",
              r"studio/chat-(cancel|resume)", r"studio/actions/[\w-]+/resolve", r"studio/remote/telemetry",
              r"engines/select", r"preferences/models", r"memory/enable", r"sync/(enable|mirror)"),
     "PATCH": (r"studio/threads/\w+",),
@@ -469,7 +471,7 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
             "budget": {k: budget.get(k) for k in keep},
             "session": {**{k: session.get(k) for k in ("session_name", "model_id", "status",
                                                         "lease_expires_at_utc", "started_at_utc", "transport",
-                                                        "vram_total_mib", "vram_free_mib")},
+                                                        "vram_total_mib", "vram_free_mib", "ram_total_mib")},
                         "gpu": session.get("detected_gpu") or session.get("requested_gpu") or "GPU"} if session else None,
             "progress": gw.connection(),
         })
@@ -590,7 +592,7 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
                      "tools": [e.get("label", "") for e in m.get("tool_events") or []],
                      "actions": m.get("actions") or [],
                      "metrics": {k: (m.get("metrics") or {}).get(k)
-                                 for k in ("tokens_per_second", "wall_seconds", "estimated_ccu")},
+                                 for k in ("tokens_per_second", "wall_seconds", "estimated_ccu", "benchmark")},
                      "created_at_utc": m.get("created_at_utc")}
                     for m in detail.get("messages", []) if m.get("role") in ("user", "assistant")]
         info = detail.get("thread") or {}

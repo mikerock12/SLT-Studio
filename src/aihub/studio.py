@@ -570,7 +570,7 @@ class StudioEngine(Conversations):
 
     # --- Hot-Swap de Modelo e Telemetria na Máquina Colab ---
 
-    def switch_remote_model(self, new_model_id: str, context_length: int = 16384, drive_cache: bool = False) -> dict[str, Any]:
+    def switch_remote_model(self, new_model_id: str, context_length: int = 16384) -> dict[str, Any]:
         """Troca o modelo carregado na VM Colab ativa sem precisar recriar a VM (evita 2 modelos em VRAM)."""
         if ":cloud" in new_model_id.lower() or new_model_id.lower().endswith("-cloud"):
             raise ValueError("Modelos ':cloud' são estritamente proibidos.")
@@ -581,13 +581,13 @@ class StudioEngine(Conversations):
             raise ValueError("Aguarde o término da geração em andamento.")
         sup._active_inferences += 1
         try:
-            return self._swap(new_model_id, context_length, drive_cache)
+            return self._swap(new_model_id, context_length)
         finally:
             sup._active_inferences -= 1
             sup._last_activity_monotonic = time.monotonic()
             sup._inference_lock.release()
 
-    def _swap(self, new_model_id, context_length, drive_cache):
+    def _swap(self, new_model_id, context_length):
         item = self.supervisor.media.get(new_model_id)
         if not item and not self.settings.get_model(new_model_id):
             raise ValueError("Modelo fora do catálogo.")
@@ -607,6 +607,10 @@ class StudioEngine(Conversations):
         # Descarrega modelo anterior da VRAM antes de puxar/carregar o novo
         if item and (sess.get("vram_total_mib") or 0) < item["min_free_vram_gib"] * 1024:
             raise ValueError("VRAM insuficiente para o modelo selecionado.")
+        ram = (sess.get("ram_total_mib") or 0) / 1024
+        if item and ram and ram < (item.get("min_ram_gib") or 0):
+            raise ValueError(f"{item['name']} precisa de {item['min_ram_gib']} GiB de RAM, e esta máquina tem "
+                             f"{ram:.0f} GiB. Conecte outra GPU ou use High-RAM.")
         if old_model and old_model not in self.supervisor.media and old_model != new_model_id:
             self.supervisor.colab.exec_inline_python(
                 sname,
@@ -630,7 +634,7 @@ class StudioEngine(Conversations):
             )
 
         if item:
-            multimedia.prepare(self.supervisor, sname, item, sess["lease_expires_at_utc"], drive_cache=drive_cache)
+            multimedia.prepare(self.supervisor, sname, item, sess["lease_expires_at_utc"])
         else:
             exec_fn = getattr(self.supervisor.colab, "exec_script_streaming", None)
             if callable(exec_fn) and type(self.supervisor.colab).__name__ == "ColabBackend":
@@ -762,7 +766,12 @@ class StudioEngine(Conversations):
                     if progress.get("degraded"):
                         # Faltou VRAM e o Colab gerou com menos quadros ou resolução menor.
                         content += " · Gerado com " + ", ".join(progress["degraded"]) + " por falta de memória"
+                    if progress.get("prompt_en"):
+                        # A pessoa vê exatamente o que o modelo leu.
+                        content += "\n\nEste modelo só entende inglês. Pedido traduzido: " + progress["prompt_en"]
                     metrics["media"] = "mp4" if item["category"] == "Vídeo" else "png"
+                    if progress.get("benchmark"):
+                        metrics["benchmark"] = progress["benchmark"]
                 else:
                     content = "Não foi possível gerar a mídia. " + progress["last_error"]
                     metrics["media_error"] = True
