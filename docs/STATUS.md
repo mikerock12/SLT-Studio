@@ -1,5 +1,17 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## LTX-2.3 até 20 segundos com som · 23/12/2026
+
+O LTX-2.3 da versão 1.6.0 publicada gerou três vídeos completos na L4, com o leitor de texto do repositório da Lightricks em 16 bits. A pendência registrada na 1.6.0 está resolvida e o catálogo passa a oferecer 15 e 20 segundos. A mudança ainda não foi publicada.
+
+| Vídeo | Tempo | Pico de VRAM | Resultado |
+|---|---|---|---|
+| 5 s, 768 × 512 | 200 s | 13,9 GiB | Cachorro de frente, patas corretas, trote em vez de corrida. Som fraco: ruído grave contínuo, sem latido reconhecido. |
+| 15 s, 512 × 768 | 358 s | 15,7 GiB | Mesma personagem do começo ao fim. Fala exata na transcrição e grito no final. A mão pedida não apareceu e o pico do som chegou a 0,8 dB acima do limite. |
+| 20 s, 768 × 512 | 424 s | 16,8 GiB | Cabana e silhueta estáveis num plano só. A luz da janela não apagou como pedido. |
+
+Os tempos incluem carregar o modelo. O download levou 495 s. Cada duração nova tem uma única medição.
+
 ## Studio 1.6.0 · Modelos de mídia testados, vídeo com som e duração · 23/12/2026
 
 A versão revisa o catálogo de imagem e vídeo com gerações reais nas GPUs L4 e T4 com RAM alta, troca os ajustes que faziam os modelos falhar e acrescenta duração, nota e vídeo com som.

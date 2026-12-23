@@ -405,7 +405,9 @@
     "durations": [
       3,
       5,
-      10
+      10,
+      15,
+      20
     ],
     "commercial_use": "Permitido até US$ 10 milhões de receita anual",
     "benchmarks": [
@@ -427,6 +429,26 @@
         "height": 768,
         "steps": 8,
         "ccu": 0.21,
+        "runs": 1
+      },
+      {
+        "gpu": "L4",
+        "seconds": 358,
+        "clip_seconds": 15,
+        "width": 512,
+        "height": 768,
+        "steps": 8,
+        "ccu": 0.27,
+        "runs": 1
+      },
+      {
+        "gpu": "L4",
+        "seconds": 424,
+        "clip_seconds": 20,
+        "width": 768,
+        "height": 512,
+        "steps": 8,
+        "ccu": 0.32,
         "runs": 1
       },
       {
