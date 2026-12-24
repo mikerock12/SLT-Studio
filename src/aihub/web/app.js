@@ -1566,9 +1566,9 @@
         <div><strong>Placa de Vídeo (GPU):</strong> NVIDIA ${plan.gpu} (${escapeHtml(el("sel-shape").selectedOptions[0].textContent)})</div>
         <div><strong>Modelo:</strong> <code>${escapeHtml(modelId)}</code> · ${escapeHtml(modelSummary)}</div>
         <div><strong>Estimativa de Uso (60 min):</strong> ~${plan.projected_ccu} CCU (Teto da sessão: ${plan.session_cap_ccu} CCU)</div>
-        ${plan.gpu_wait_minutes ? `<div><strong>Se não houver vaga:</strong> tenta por até ${plan.gpu_wait_minutes} min, sem gastar CCUs. Você pode cancelar.</div>` : ""}
         ${(plan.reasons || []).concat(plan.model_notes || []).map(r => `<div class="warning-note">• ${escapeHtml(r)}</div>`).join("")}
       `;
+      if (plan.gpu_wait_minutes != null) el("modal-summary").append(SltShared.waitBox(plan.gpu_wait_minutes));
       document.getElementById("confirm-modal").classList.remove("hidden");
     } catch (err) {
       notify(err.message, true);
@@ -1591,6 +1591,7 @@
         high_mem: highMem,
         context_length: ctx,
         is_first_smoke: smoke,
+        wait_minutes: SltShared.waitMinutes(),
         confirmed: true,
       });
       if (res.progress) {

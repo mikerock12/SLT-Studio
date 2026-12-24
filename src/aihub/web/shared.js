@@ -250,6 +250,24 @@ const SltShared = (() => {
       note: [length ? length.note : timeNote(m, p, gpu), length?.longest, fixed.length ? "Fixo neste modelo: " + fixed.join(", ") + "." : ""].filter(Boolean).join(" ")};
   }
 
+  // Por quanto tempo insistir quando o Colab não entrega a GPU. A escolha vale até fechar o app.
+  let waitChoice = null;
+  function waitOptions(standard) {
+    const name = m => [m >= 60 && Math.floor(m / 60) + " h", m % 60 && m % 60 + " min"].filter(Boolean).join(" ");
+    const current = waitChoice ?? standard;
+    return [...new Set([0, 30, 60, 120, 240, standard])].sort((a, b) => a - b)
+      .map(value => ({value, label: value ? "tentar por até " + name(value) : "não esperar", selected: value === current}));
+  }
+  const setWait = value => { waitChoice = value; };
+  const waitMinutes = () => waitChoice;
+  function waitBox(standard) {
+    const make = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+    const select = make("select", {}, ...waitOptions(standard).map(o => make("option", {value: o.value, textContent: o.label, selected: o.selected})));
+    select.onchange = () => setWait(Number(select.value));
+    return make("div", {className: "wait-box"}, make("label", {}, "Se não houver vaga: ", select),
+      make("div", {className: "small muted", textContent: "A espera não gasta CCUs, e você pode cancelar. O PC precisa ficar ligado, com o Studio aberto."}));
+  }
+
   // Botões com lista no chat. `send` recebe os ajustes da opção e grava nos ajustes do modelo.
   function quickBox(view, send) {
     const make = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -357,6 +375,6 @@ const SltShared = (() => {
     if (m.gated) rows.push(["Acesso", "Exige aceite no Hugging Face"]);
     return rows;
   }
-  return {clock, machine, signal, eta, job, connection, jobLine, reads, icons, attachReason, details, benchmarks, ratingBox, durations, quick, quickBox, fit, gpuFor, memoryOptions, MACHINES};
+  return {clock, machine, signal, eta, job, connection, jobLine, reads, icons, attachReason, details, benchmarks, ratingBox, durations, quick, quickBox, waitOptions, setWait, waitMinutes, waitBox, fit, gpuFor, memoryOptions, MACHINES};
 })();
 if (typeof module !== "undefined") module.exports = SltShared;
