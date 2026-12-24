@@ -1,8 +1,8 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
-## LTX-2.3 até 20 segundos com som · 23/12/2026
+## Studio 1.6.1 · LTX-2.3 até 20 segundos com som · 23/12/2026
 
-O LTX-2.3 da versão 1.6.0 publicada gerou três vídeos completos na L4, com o leitor de texto do repositório da Lightricks em 16 bits. A pendência registrada na 1.6.0 está resolvida e o catálogo passa a oferecer 15 e 20 segundos. A mudança ainda não foi publicada.
+O LTX-2.3 da versão 1.6.0 publicada gerou três vídeos completos na L4, com o leitor de texto do repositório da Lightricks em 16 bits. A pendência registrada na 1.6.0 está resolvida e o catálogo passa a oferecer 15 e 20 segundos. O motor de geração é o mesmo da 1.6.0; mudam o catálogo e os textos.
 
 | Vídeo | Tempo | Pico de VRAM | Resultado |
 |---|---|---|---|
@@ -11,6 +11,8 @@ O LTX-2.3 da versão 1.6.0 publicada gerou três vídeos completos na L4, com o 
 | 20 s, 768 × 512 | 424 s | 16,8 GiB | Cabana e silhueta estáveis num plano só. A luz da janela não apagou como pedido. |
 
 Os tempos incluem carregar o modelo. O download levou 495 s. Cada duração nova tem uma única medição.
+
+**Pendente.** Qwen-Image e Wan 2.2 A14B exigem A100 e não foram testados. O APK 1.6.1 ainda não foi testado em celular físico.
 
 ## Studio 1.6.0 · Modelos de mídia testados, vídeo com som e duração · 23/12/2026
 
