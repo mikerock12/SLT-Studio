@@ -86,3 +86,37 @@ test("duração: duas medidas separam o carregamento do tempo por segundo", () =
   assert.deepEqual([at(121), at(241), at(361)], [4, 5, 6]);
   assert.equal(at(241, {...m, benchmarks: m.benchmarks.slice(0, 1)}), 8);
 });
+
+test("memória: a L4 já aparece como High-RAM e a escolha volta nas GPUs com opção", () => {
+  const old = globalThis.document;
+  globalThis.document = {createElement: () => ({})};
+  try {
+    const select = {value: "standard", dataset: {}, replaceChildren(...o) { this.options = o; this.value = o[0].value; }};
+    const draw = gpu => S.memoryOptions(select, gpu, ["standard", "high_mem"]);
+    draw("L4");
+    assert.deepEqual(select.options.map(o => o.textContent), ["High-RAM · 53 GiB"]);
+    assert.equal(select.disabled, true);
+    assert.equal(select.value, "standard");
+    draw("T4");
+    assert.deepEqual(select.options.map(o => o.value), ["standard", "high_mem"]);
+    assert.equal(select.disabled, false);
+    assert.equal(select.value, "standard");
+    select.value = "high_mem";
+    draw("T4");
+    assert.equal(select.value, "high_mem");
+    draw("L4");
+    draw("A100");
+    assert.equal(select.value, "high_mem");
+    assert.match(select.options[1].textContent, /High-RAM · 167 GiB/);
+  } finally { globalThis.document = old; }
+});
+
+test("GPU do modelo: sem máquina ou sem modelo de mídia vale a escolhida na tela", () => {
+  const media = {id: "video"}, session = {model_id: "video", gpu: "NVIDIA L4"};
+  assert.equal(S.gpuFor(undefined, null, "T4"), "T4");
+  assert.equal(S.gpuFor(undefined, session, "T4"), "T4");
+  assert.equal(S.gpuFor(media, null, "T4"), "T4");
+  assert.equal(S.gpuFor(media, {model_id: "outro", gpu: "A100"}, "T4"), "T4");
+  assert.equal(S.gpuFor(media, session, "T4"), "L4");
+  assert.equal(S.gpuFor(media, {model_id: "video"}, "T4"), "T4");
+});

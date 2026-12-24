@@ -249,7 +249,6 @@
 
   // --- Compatibilidade GPU x Modelo & Estimativa Instantânea ---
   const selectedModel = () => selectedMedia() || overview?.models?.find(m => m.id === el("sel-model").value);
-  const MACHINE_NAMES = ["T4", "L4", "A100", "H100", "G4"];
   const selectedMedia = () => overview?.media?.find(m => m.id === el("sel-model").value);
   const originalPlaceholder = document.getElementById("inp-chat").placeholder;
   function populateModelsForGpu() {
@@ -259,10 +258,7 @@
     const selModel = document.getElementById("sel-model");
     const currentVal = selModel.value;
 
-    // L4 só tem shape único no Colab; desabilita High-RAM desnecessário em L4
-    if (gpu === "L4") {
-      document.getElementById("sel-shape").value = "standard";
-    }
+    SltShared.memoryOptions(el("sel-shape"), gpu, ["standard", "high_mem"]);
 
     selModel.replaceChildren();
     for (const group of studioCatalog(overview, vramAvail, m => modelFit(m).ok)) {
@@ -889,7 +885,7 @@
   let drawnDuration = "";
   function syncDuration(media) {
     const box = el("duration-box"), session = overview?.active_session;
-    const gpu = session?.model_id === media?.id && MACHINE_NAMES.find(g => String(session.gpu || "").includes(g)) || el("sel-gpu").value;
+    const gpu = SltShared.gpuFor(media, session, el("sel-gpu").value);
     const view = media && SltShared.durations(media, preferences(media.id), gpu);
     const key = view ? media.id + JSON.stringify(view) : "";
     box.hidden = !view;
@@ -1566,7 +1562,7 @@
       const modelSummary = spec ? spec.category + " · ≈ " + spec.download_size_gb + " GB na VM · " + spec.license : ctx + " tokens";
       document.getElementById("modal-summary").innerHTML = `
         <div><strong>Saldo Oficial Disponível:</strong> ${plan.observed_balance_ccu ?? "Indisponível"} CCU (Reserva intocável: ${plan.reserve_ccu} CCU)</div>
-        <div><strong>Placa de Vídeo (GPU):</strong> NVIDIA ${plan.gpu} (${shape === "high_mem" ? "High-RAM" : "RAM Padrão"})</div>
+        <div><strong>Placa de Vídeo (GPU):</strong> NVIDIA ${plan.gpu} (${escapeHtml(el("sel-shape").selectedOptions[0].textContent)})</div>
         <div><strong>Modelo:</strong> <code>${escapeHtml(modelId)}</code> · ${escapeHtml(modelSummary)}</div>
         <div><strong>Estimativa de Uso (60 min):</strong> ~${plan.projected_ccu} CCU (Teto da sessão: ${plan.session_cap_ccu} CCU)</div>
         ${(plan.reasons || []).concat(plan.model_notes || []).map(r => `<div class="warning-note">• ${escapeHtml(r)}</div>`).join("")}

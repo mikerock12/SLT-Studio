@@ -1,5 +1,13 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Memória da L4 e tela sem máquina ligada · 23/12/2026
+
+**High-RAM na L4.** O Colab só oferece a L4 com memória alta. O painel desmarcava High-RAM e mostrava "RAM Padrão" sem explicar. Agora o PC e o celular mostram "High-RAM · 53 GiB" fixo na L4, com o motivo na dica do PC. As outras GPUs mostram a memória de cada opção, e a escolha volta ao trocar de GPU. O pedido enviado ao Colab não mudou.
+
+**Erro sem máquina ligada.** Desde a 1.6.0, um modelo de código selecionado sem máquina ligada interrompia a atualização do painel com "Cannot read properties of null". O aviso de conexão e a aba CCUs ficavam sem atualizar. A GPU usada na estimativa de duração agora trata esse caso.
+
+Conferido no painel e na tela do celular com Colab simulado. Testes Python e 15 testes de JavaScript aprovados. A mudança ainda não foi publicada.
+
 ## Studio 1.6.1 · LTX-2.3 até 20 segundos com som · 23/12/2026
 
 O LTX-2.3 da versão 1.6.0 publicada gerou três vídeos completos na L4, com o leitor de texto do repositório da Lightricks em 16 bits. A pendência registrada na 1.6.0 está resolvida e o catálogo passa a oferecer 15 e 20 segundos. O motor de geração é o mesmo da 1.6.0; mudam o catálogo e os textos.

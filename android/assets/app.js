@@ -145,6 +145,7 @@
       sel.append(group);
     }
     $("sel-gpu").replaceChildren(...res.gpus.map(g => Object.assign(document.createElement("option"), {value: g, textContent: g})));
+    drawMemory();
     syncModel();
   }
 
@@ -232,7 +233,8 @@
   $("settings-form").onsubmit = e => { e.preventDefault(); $("btn-settings-save").click(); };
 
   $("sel-model").onchange = syncModel;
-  $("sel-gpu").onchange = $("sel-ram").onchange = () => { planId = null; $("btn-start").hidden = $("plan").hidden = true; };
+  const drawMemory = () => S.memoryOptions($("sel-ram"), $("sel-gpu").value, ["", "1"]);
+  $("sel-gpu").onchange = $("sel-ram").onchange = () => { drawMemory(); planId = null; $("btn-start").hidden = $("plan").hidden = true; };
 
   function paintStatus(st) {
     status = st;
