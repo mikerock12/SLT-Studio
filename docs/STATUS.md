@@ -1,6 +1,6 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
-## Próxima versão · Espera por vaga e escolhas prontas no chat · 24/12/2026 · não publicada
+## Studio 1.6.3 · Espera por vaga e escolhas prontas no chat · 24/12/2026
 
 **Espera por vaga.** Com a GPU sem vaga no Colab (HTTP 503), o Studio desistia depois de duas tentativas, em cerca de um minuto. Agora repete o pedido por até 30 minutos, com pausa de 30 segundos, e mostra a tentativa e o tempo. Nenhuma máquina fica ligada durante a espera. O botão de cancelar interrompe na hora, e o prazo da sessão só começa quando a GPU é entregue. Recusa por cota ou permissão, limite de sessões e falha desconhecida encerram na primeira resposta. Antes de repetir, o Studio lista as sessões: se surgiu uma máquina da mesma GPU que ele não reconhece, para e avisa, para não ligar duas. O tempo fica em `gpu_wait_minutes`, na seção `[colab]`; 0 volta a uma tentativa.
 
