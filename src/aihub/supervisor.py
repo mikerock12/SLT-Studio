@@ -44,11 +44,30 @@ GPU_RAM = {"T4": (12.7, 51.0), "L4": (53.0, 53.0), "G4": (176.0, 176.0), "A100":
 
 # Pausa entre pedidos quando o Colab está sem vaga, em segundos.
 ALLOC_RETRY_PAUSE = 30.0
+# O Colab às vezes recusa a GPU e, no pedido seguinte, responde só que está sem vaga.
+# Tantas recusas seguidas indicam cota ou permissão da conta, e esperar não resolve.
+MAX_REFUSALS = 4
+# Numa espera longa outra máquina da conta pode gastar o saldo: confira de novo, em segundos.
+BUDGET_RECHECK = 600.0
 
 
-def no_capacity(error: str) -> bool:
-    """O Colab está sem vaga agora. Cota, permissão e limite de sessões não se resolvem esperando."""
-    return bool(re.search(r"HTTP 50[234]\b|timed out|Tempo limite esgotado", error))
+def refusal_kind(error: str) -> str:
+    """Motivo passageiro da recusa: `full`, `busy` ou `refused`. Vazio quando não adianta repetir."""
+    if re.search(r"HTTP 50[234]\b|timed out|Tempo limite esgotado", error):
+        return "full"
+    if "precondition failed" in error:
+        return "busy"
+    if re.search(r"rejected accelerator|quota or entitlement", error, re.I):
+        return "refused"
+    return ""
+
+
+def span(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return f"{int(seconds)} s"
+    hours, rest = divmod(minutes, 60)
+    return " ".join([f"{hours} h"] * bool(hours) + [f"{rest} min"] * bool(rest or not hours))
 
 
 def ram_problem(item: dict[str, Any], gpu: str, high_mem: bool) -> str:
@@ -285,6 +304,7 @@ class HubSupervisor:
         high_mem: bool = False,
         custom_context_length: int | None = None,
         is_first_smoke: bool = False,
+        wait_minutes: int | None = None,
     ) -> dict[str, Any]:
         with self._progress_lock:
             if self._conn_progress["state"] in ("connecting", "switching_model"):
@@ -318,7 +338,7 @@ class HubSupervisor:
                 is_first_smoke=is_first_smoke,
                 explicit_human_approval=True,
                 install_and_pull_model=True,
-                wait_minutes=self.settings.colab.gpu_wait_minutes,
+                wait_minutes=self.settings.colab.gpu_wait_minutes if wait_minutes is None else wait_minutes,
             )
             if cancel is not self._cancel_requested:
                 return  # outra conexão já começou; o andamento na tela é dela
@@ -798,33 +818,36 @@ class HubSupervisor:
             extra={"requested_gpu": chosen_gpu, "model_id": chosen_model},
         )
 
-        usage_res = self.refresh_usage()
+        def _check_budget():
+            usage_res = self.refresh_usage()
 
-        latest = self.storage.get_latest_usage_sample(valid_only=True, account_ref=self.account_ref)
-        bal = Decimal(latest["balance_ccu"]) if (latest and latest.get("balance_ccu") is not None) else None
-        rate = (
-            Decimal(latest["rate_ccu_per_hour"])
-            if (latest and latest.get("rate_ccu_per_hour") is not None)
-            else None
-        )
-        age_sec = 0.0 if usage_res.get("ok") else 9999.0
-        managed_active = [s for s in self.storage.get_active_managed_sessions() if s.get("status") == "active"]
-        cycle_consumed = self.storage.get_cycle_consumed_ccu(account_ref=self.account_ref)
+            latest = self.storage.get_latest_usage_sample(valid_only=True, account_ref=self.account_ref)
+            bal = Decimal(latest["balance_ccu"]) if (latest and latest.get("balance_ccu") is not None) else None
+            rate = (
+                Decimal(latest["rate_ccu_per_hour"])
+                if (latest and latest.get("rate_ccu_per_hour") is not None)
+                else None
+            )
+            age_sec = 0.0 if usage_res.get("ok") else 9999.0
+            managed_active = [s for s in self.storage.get_active_managed_sessions() if s.get("status") == "active"]
+            cycle_consumed = self.storage.get_cycle_consumed_ccu(account_ref=self.account_ref)
 
-        hint_rate = INDICATIVE_GPU_RATES_CCU_H.get(chosen_gpu)
-        ev = evaluate_budget_for_session(
-            policy=self.settings.budget,
-            observed_balance_ccu=bal,
-            observed_rate_ccu_per_hour=rate,
-            sample_age_seconds=age_sec,
-            managed_active_sessions=len(managed_active),
-            total_active_assignments=usage_res.get("active_assignments"),
-            cycle_consumed_ccu=cycle_consumed,
-            is_first_smoke=is_first_smoke,
-            explicit_human_approval=explicit_human_approval,
-            expected_gpu_rate_hint=hint_rate,
-            starting_new_session=True,
-        )
+            hint_rate = INDICATIVE_GPU_RATES_CCU_H.get(chosen_gpu)
+            return usage_res, bal, evaluate_budget_for_session(
+                policy=self.settings.budget,
+                observed_balance_ccu=bal,
+                observed_rate_ccu_per_hour=rate,
+                sample_age_seconds=age_sec,
+                managed_active_sessions=len(managed_active),
+                total_active_assignments=usage_res.get("active_assignments"),
+                cycle_consumed_ccu=cycle_consumed,
+                is_first_smoke=is_first_smoke,
+                explicit_human_approval=explicit_human_approval,
+                expected_gpu_rate_hint=hint_rate,
+                starting_new_session=True,
+            )
+
+        _, bal, ev = _check_budget()
 
         if not ev.allowed:
             self.storage.log_event(
@@ -878,25 +901,32 @@ class HubSupervisor:
         attempts = 1
         alloc_t0 = time.monotonic()
 
+        wait_reason = f"Sem vaga para a {chosen_gpu} no Colab."
+
         def _waited() -> str:
-            el = int(time.monotonic() - alloc_t0)
-            return f"{el} s" if el < 60 else f"{el // 60} min"
+            return span(time.monotonic() - alloc_t0)
+
+        def _others(sessions: list[Any]) -> str:
+            return ", ".join(sorted({s.hardware or "GPU" for s in sessions}))
 
         def _alloc_hb() -> None:
             while not stop_alloc_hb.wait(1.2) and not cancel.is_set():
                 self._update_progress(
                     detail=f"Aguardando o Google Colab entregar a GPU {chosen_gpu} há {_waited()}. O Colab não informa previsão."
                     if attempts == 1 else
-                    f"Sem vaga para a {chosen_gpu} no Colab. Tentativa {attempts}, há {_waited()}. "
-                    f"O Studio tenta por até {wait_minutes} min. A espera não gasta CCUs.",
+                    f"{wait_reason} Tentativa {attempts}, há {_waited()}. "
+                    f"O Studio tenta por até {span(wait_minutes * 60)}."
+                    + ("" if others else " A espera não gasta CCUs."),
                 )
 
         alloc_thr = threading.Thread(target=_alloc_hb, daemon=True)
         alloc_thr.start()
         uncertain_vm = False
+        refusals, kind, others, blocked = 0, "", "", None
+        budget_t = time.monotonic()
         try:
             listed, sessions_before, _ = self.colab.list_sessions() if wait_minutes else (False, [], "")
-            known_vms = {s.endpoint for s in sessions_before}
+            known_vms, others = {s.endpoint for s in sessions_before}, _others(sessions_before)
             while True:
                 created_ok, remote_info, err_msg = self.colab.create_session(
                     session_name=session_name,
@@ -906,20 +936,50 @@ class HubSupervisor:
                     session_cap_ccu=str(ev.session_cap_ccu),
                     high_mem=high_mem,
                 )
-                if created_ok or not listed or not no_capacity(err_msg):
+                kind = "" if created_ok else refusal_kind(err_msg)
+                refusals = refusals + 1 if kind == "refused" else 0
+                if not kind or not listed or refusals >= MAX_REFUSALS:
                     break
                 # Só pede de novo depois de confirmar que o pedido anterior não ligou uma máquina.
                 confirmed = False
-                while not confirmed and time.monotonic() - alloc_t0 + ALLOC_RETRY_PAUSE < wait_minutes * 60:
-                    if cancel.wait(ALLOC_RETRY_PAUSE):
+                while not confirmed:
+                    elapsed = time.monotonic() - alloc_t0
+                    pause = ALLOC_RETRY_PAUSE * (1 if elapsed < 1800 else 2)
+                    if elapsed + pause >= wait_minutes * 60 or cancel.wait(pause):
                         break
                     confirmed, sessions_now, _ = self.colab.list_sessions()
-                if cancel.is_set() or not confirmed:
+                    if confirmed and time.monotonic() - budget_t > BUDGET_RECHECK:
+                        usage_now, _, ev_now = _check_budget()
+                        # Sem leitura de saldo confiável, espera sem pedir máquina.
+                        confirmed = bool(usage_now.get("ok"))
+                        if confirmed:
+                            budget_t = time.monotonic()
+                            if not ev_now.allowed:
+                                blocked = ev_now
+                                break
+                            ev = ev_now
+                if cancel.is_set() or blocked or not confirmed:
                     break
-                uncertain_vm = any(s.endpoint not in known_vms and chosen_gpu in s.hardware.upper() for s in sessions_now)
-                if uncertain_vm:
+                if kind == "full" and any(
+                        s.endpoint not in known_vms and chosen_gpu in s.hardware.upper() for s in sessions_now):
+                    uncertain_vm = True
                     break
+                # As outras recusas são definitivas: máquina nova na lista é de outro programa da conta.
+                known_vms |= {s.endpoint for s in sessions_now}
+                others = _others(sessions_now)
+                wait_reason = {
+                    "full": f"Sem vaga para a {chosen_gpu} no Colab.",
+                    "busy": (f"Outra máquina está ligada na sua conta ({others}), e o Colab recusou a {chosen_gpu}. "
+                             "Desligue a outra se não estiver em uso.") if others else
+                            f"O Colab recusou a {chosen_gpu} por um limite temporário da conta.",
+                    "refused": f"O Colab recusou a {chosen_gpu}. Pode ser passageiro.",
+                }[kind]
                 attempts += 1
+                # O prazo da sessão conta a partir do pedido atendido, não do começo da espera.
+                initial_lease_expires_iso = to_utc_iso(utc_now() + timedelta(minutes=max(5, ev.max_session_minutes)))
+                self.storage.upsert_session({"session_name": session_name, "started_at_utc": to_utc_iso(),
+                                             "lease_expires_at_utc": initial_lease_expires_iso,
+                                             "session_cap_ccu": ev.session_cap_ccu})
         except Exception as exc:
             created_ok, remote_info, err_msg = False, None, sanitize_text(str(exc))
         finally:
@@ -927,11 +987,7 @@ class HubSupervisor:
             alloc_thr.join(timeout=1.0)
 
         if created_ok and attempts > 1:
-            # A espera não desconta do prazo da sessão nem conta como preparo.
-            setup_t0 = time.monotonic()
-            initial_lease_expires_iso = to_utc_iso(utc_now() + timedelta(minutes=max(5, ev.max_session_minutes)))
-            self.storage.upsert_session({"session_name": session_name, "started_at_utc": to_utc_iso(),
-                                         "lease_expires_at_utc": initial_lease_expires_iso})
+            setup_t0 = time.monotonic()  # A espera não conta como preparo.
 
         if cancel.is_set():
             if created_ok:
@@ -947,17 +1003,26 @@ class HubSupervisor:
 
             fallback_hierarchy = {"H100": ["A100", "L4", "T4"], "A100": ["L4", "T4"], "G4": ["L4", "T4"], "L4": ["T4"], "T4": []}
             suggested_gpus = fallback_hierarchy.get(chosen_gpu, ["T4"])
-            is_entitlement_err = "rejected accelerator" in err_msg.lower() or "quota or entitlement" in err_msg.lower()
-            if uncertain_vm:
+            is_entitlement_err = kind == "refused"
+            tries = f" após {attempts} tentativas em {_waited()}" if attempts > 1 else ""
+            if blocked:
+                suggested_gpus = []
+                pt_reason = "O Studio parou de esperar pela GPU. " + " ".join(blocked.reasons)
+            elif uncertain_vm:
                 suggested_gpus = []
                 pt_reason = (f"Apareceu no Colab uma {chosen_gpu} que o Studio não reconhece. Ele parou de tentar para não "
                              "ligar duas máquinas. Confira as sessões em colab.research.google.com antes de conectar de novo.")
             elif is_entitlement_err:
-                pt_reason = f"O Colab recusou a GPU {chosen_gpu} por cota ou permissão da conta."
-            elif no_capacity(err_msg):
+                pt_reason = f"O Colab recusou a GPU {chosen_gpu} por cota ou permissão da conta{tries}."
+            elif kind == "busy":
+                suggested_gpus = []  # As outras GPUs recebem a mesma recusa.
+                pt_reason = (f"Outra máquina está ligada na sua conta do Colab ({others}), e ele recusou a {chosen_gpu}{tries}. "
+                             "Desligue a outra máquina e conecte de novo.") if others else (
+                             f"O Colab recusou a {chosen_gpu}{tries}. Pode haver outra máquina ligada na sua conta ou um "
+                             "limite temporário. Confira as sessões em colab.research.google.com.")
+            elif kind == "full":
                 pt_reason = (f"O Colab está sem vaga para a {chosen_gpu}" + (" (HTTP 503)" if "503" in err_msg else "")
-                             + (f" após {attempts} tentativas em {_waited()}" if attempts > 1 else "")
-                             + ". Tente mais tarde ou escolha outra GPU.")
+                             + tries + ". Tente mais tarde ou escolha outra GPU.")
             else:
                 pt_reason = f"Falha ao solicitar a GPU {chosen_gpu} ao Colab. Confira a conexão e a disponibilidade."
             alts: list[dict[str, Any]] = []
@@ -1227,6 +1292,11 @@ class HubSupervisor:
 
     def stop_active_sessions(self, session_name: str | None = None, reason: str = "user_stop") -> dict[str, Any]:
         """Encerra sessão gerenciada, confirma liberação e atualiza saldo oficial."""
+        # Parar durante a conexão também encerra a espera: nenhuma GPU pode ligar depois.
+        with self._progress_lock:
+            connecting = self._conn_progress.get("state") == "connecting"
+            if connecting and session_name in (None, self._conn_progress.get("session_name")):
+                self._cancel_requested.set()
         targets = (
             [self.storage.get_session(session_name)]
             if session_name

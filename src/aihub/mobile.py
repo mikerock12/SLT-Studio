@@ -280,7 +280,8 @@ class MobileGateway:
                                                 "viable": result.get("viable")})
         return result
 
-    def start_planned(self, plan_id: str, *, confirmed: bool, origin: str = "pelo celular") -> dict[str, Any]:
+    def start_planned(self, plan_id: str, *, confirmed: bool, origin: str = "pelo celular",
+                      wait_minutes: int | None = None) -> dict[str, Any]:
         plan = self.take_plan(plan_id)
         if not confirmed or not plan:
             raise ValueError("Simule o custo e confirme no celular antes de alocar a GPU.")
@@ -288,6 +289,8 @@ class MobileGateway:
             raise ValueError("O plano não cabe no orçamento ou na GPU escolhida.")
         saved = preferences.load(self.settings)["models"].get(plan["model_id"]) or {}
         extra = {"custom_context_length": int(saved["context"])} if saved.get("context") else {}
+        if wait_minutes is not None:
+            extra["wait_minutes"] = wait_minutes
         res = self.sup.start_session_async(gpu=plan["gpu"], model_id=plan["model_id"], high_mem=plan["high_mem"], **extra)
         self.sup.storage.log_event("INFO", "mobile", f"Sessão {plan['gpu']} solicitada {origin}.")
         return res
@@ -405,6 +408,7 @@ class MobilePlanRequest(BaseModel):
 class MobileStartRequest(BaseModel):
     plan_id: str
     confirmed: bool = False
+    wait_minutes: int | None = Field(default=None, ge=0, le=240)
 
 
 class MobileSwitchRequest(BaseModel):
@@ -494,7 +498,7 @@ def create_mobile_app(gw: MobileGateway) -> FastAPI:
     @app.post("/m/session/start")
     async def start(req: MobileStartRequest):
         try:
-            res = gw.start_planned(req.plan_id, confirmed=req.confirmed)
+            res = gw.start_planned(req.plan_id, confirmed=req.confirmed, wait_minutes=req.wait_minutes)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         return JSONResponse(status_code=202 if res.get("ok") else 409, content=sanitize_obj(res))

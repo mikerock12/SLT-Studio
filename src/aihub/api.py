@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import hashlib
 import json
+import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
@@ -83,6 +84,8 @@ class StartSessionRequest(BaseModel):
     context_length: int | None = None
     is_first_smoke: bool = False
     confirmed: bool = False
+    # Minutos insistindo se não houver vaga. Vazio usa o padrão das configurações.
+    wait_minutes: int | None = Field(default=None, ge=0, le=240)
 
 
 class WorkspaceInspectRequest(BaseModel):
@@ -318,7 +321,9 @@ def create_dashboard_app(
         if a == "plan_session":
             return {"ok": True, "data": mobile.plan(args.get("gpu", ""), args.get("model_id", ""))}
         if a == "start_session":
-            return mobile.start_planned(args.get("plan_id", ""), confirmed=True, origin="pela conta Google")
+            wait = args.get("wait_minutes", "")
+            return mobile.start_planned(args.get("plan_id", ""), confirmed=True, origin="pela conta Google",
+                                        wait_minutes=min(int(wait), 240) if re.fullmatch(r"[0-9]{1,3}", wait) else None)
         return {"ok": False, "error": "Pedido desconhecido."}
 
     sync: dict[str, Any] = {"loop": None}
@@ -913,6 +918,7 @@ def create_dashboard_app(
             high_mem=req.high_mem,
             custom_context_length=req.context_length,
             is_first_smoke=req.is_first_smoke,
+            wait_minutes=req.wait_minutes,
         )
         return JSONResponse(status_code=202 if res.get("ok") else 409, content=sanitize_obj(res))
 

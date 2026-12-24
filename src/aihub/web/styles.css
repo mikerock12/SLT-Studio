@@ -835,3 +835,7 @@ body { display:flex; flex-direction:column; color-scheme:dark; }
 .quick-menu[hidden] { display: none; }
 .quick .quick-shape { display: grid; place-items: center; flex: none; width: 32px; height: 32px; }
 .quick-shape i { border: 2px solid var(--accent); border-radius: 3px; background: #38bdf822; }
+
+.wait-box { margin-top: 6px; }
+.wait-box label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; }
+.wait-box .muted { font-size: 11px; color: var(--muted); }

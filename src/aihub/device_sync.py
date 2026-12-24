@@ -88,7 +88,7 @@ def validate_command(cmd: Any) -> dict[str, Any] | None:
     if not isinstance(args, dict):
         return None
     clean = {}
-    for key in ("thread_id", "request_id", "model_id", "message", "gpu", "plan_id"):
+    for key in ("thread_id", "request_id", "model_id", "message", "gpu", "plan_id", "wait_minutes"):
         if key in args:
             value = args[key]
             if not isinstance(value, str) or len(value) > (4000 if key == "message" else 128):

@@ -1,5 +1,15 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Studio 1.6.4 · Espera ajustada · 24/12/2026
+
+**Problema.** No Colab real, a espera da 1.6.3 parou aos 19 e aos 10 minutos. Nas duas vezes a resposta mudou de "sem vaga" (HTTP 503) para recusa por limite da conta (HTTP 412), que encerrava na hora. Os registros indicam outra máquina ligada na mesma conta. A recusa por cota (HTTP 400) também pode ser passageira: na G4, o pedido seguinte recebeu 503.
+
+**Mudança.** O Studio continua esperando no 412 e avisa quando há outra máquina ligada na conta, sem mexer nela. O 400 só é definitivo depois de quatro recusas seguidas. Falha desconhecida ainda encerra na primeira resposta. A confirmação de conexão permite escolher não esperar, 30 min, 1 h, 2 h ou 4 h, no PC, no celular pelo Wi-Fi e pela conta Google. O padrão continua em `gpu_wait_minutes`. Depois de 30 minutos, a pausa entre pedidos passa de 30 para 60 segundos. A cada 10 minutos o saldo é relido: sem leitura confiável nenhum pedido novo é feito, e a espera encerra se o saldo não permitir a sessão.
+
+**Parada durante a espera.** Na 1.6.3, a parada de emergência e o botão Desconectar não interrompiam a espera, e a GPU podia ligar depois. Agora qualquer parada encerra os pedidos. O botão Cancelar já funcionava.
+
+**Validação.** Testes automáticos e telas do PC e do celular conferidas com o Colab simulado. Falta observar no Colab real.
+
 ## Studio 1.6.3 · Espera por vaga e escolhas prontas no chat · 24/12/2026
 
 **Espera por vaga.** Com a GPU sem vaga no Colab (HTTP 503), o Studio desistia depois de duas tentativas, em cerca de um minuto. Agora repete o pedido por até 30 minutos, com pausa de 30 segundos, e mostra a tentativa e o tempo. Nenhuma máquina fica ligada durante a espera. O botão de cancelar interrompe na hora, e o prazo da sessão só começa quando a GPU é entregue. Recusa por cota ou permissão, limite de sessões e falha desconhecida encerram na primeira resposta. Antes de repetir, o Studio lista as sessões: se surgiu uma máquina da mesma GPU que ele não reconhece, para e avisa, para não ligar duas. O tempo fica em `gpu_wait_minutes`, na seção `[colab]`; 0 volta a uma tentativa.

@@ -307,13 +307,13 @@
       ["Custo estimado (60 min)", nf(plan.projected_ccu) + " CCU"],
       ["Teto da sessão", nf(plan.session_cap_ccu) + " CCU · até " + plan.max_allowed_minutes + " min"],
       ["Reserva protegida", nf(plan.reserve_ccu) + " CCU"],
-      ...(plan.gpu_wait_minutes ? [["Se não houver vaga", "tenta por até " + plan.gpu_wait_minutes + " min"]] : []),
     ];
     box.replaceChildren(...lines.map(([k, v]) => make("div", {className: "row"},
       make("span", {className: "label", textContent: k}), make("b", {textContent: v}))));
     for (const note of [...(plan.reasons || []), ...(plan.model_notes || []), ...(plan.warnings || [])]) {
       box.append(make("div", {className: plan.viable ? "muted small" : "bad small", textContent: note}));
     }
+    if (plan.viable && plan.gpu_wait_minutes != null) box.append(SltShared.waitBox(plan.gpu_wait_minutes));
     box.hidden = false;
   }
   $("btn-plan").onclick = async () => {
@@ -331,7 +331,7 @@
   $("btn-start").onclick = async () => {
     if (!planId) return;
     try {
-      await call("POST", "/m/session/start", {plan_id: planId, confirmed: true});
+      await call("POST", "/m/session/start", {plan_id: planId, confirmed: true, wait_minutes: SltShared.waitMinutes()});
       planId = null;
       $("btn-start").hidden = $("plan").hidden = true;
       toast("Conexão iniciada. Acompanhe o download aqui.");
@@ -1023,7 +1023,8 @@
   $("pc-gpu").onchange = $("pc-model").onchange = () => { pcPlan = null; $("pc-plan").hidden = $("btn-pc-start").hidden = true; };
   $("btn-pc-start").onclick = () => {
     if (!pcPlan) return;
-    command("start_session", {plan_id: pcPlan}, "Conectar GPU");
+    const wait = SltShared.waitMinutes();
+    command("start_session", {plan_id: pcPlan, ...(wait == null ? {} : {wait_minutes: String(wait)})}, "Conectar GPU");
     pcPlan = null;
     $("pc-plan").hidden = $("btn-pc-start").hidden = true;
   };

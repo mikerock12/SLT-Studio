@@ -169,3 +169,15 @@ test("escolhas prontas: formato, qualidade e taxa preservam o resto", () => {
   assert.equal(custom.controls.find(c => c.key === "quality").value, "Personalizada");
   assert.ok(custom.controls.find(c => c.key === "format").options.every(o => !o.chosen));
 });
+
+test("tempo de espera por vaga: padrão, escolha e valor fora da lista", () => {
+  const chosen = m => S.waitOptions(m).filter(o => o.selected).map(o => o.label);
+  assert.deepEqual(chosen(30), ["tentar por até 30 min"]);
+  assert.deepEqual(chosen(0), ["não esperar"]);
+  assert.deepEqual(S.waitOptions(90).map(o => o.value), [0, 30, 60, 90, 120, 240]);
+  assert.deepEqual(chosen(90), ["tentar por até 1 h 30 min"]);
+  assert.equal(S.waitMinutes(), null);
+  S.setWait(120);
+  assert.deepEqual([chosen(30), S.waitMinutes()], [["tentar por até 2 h"], 120]);
+  S.setWait(null);
+});

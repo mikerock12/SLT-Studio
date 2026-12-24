@@ -154,3 +154,5 @@ details summary { min-height: 40px; display: flex; align-items: center; color: v
 .quick-menu[hidden] { display: none; }
 .quick .quick-shape { display: grid; place-items: center; flex: none; width: 32px; height: 32px; }
 .quick-shape i { border: 2px solid var(--accent); border-radius: 3px; background: #38bdf822; }
+
+.wait-box label { display: grid; gap: 4px; margin-top: 6px; }
