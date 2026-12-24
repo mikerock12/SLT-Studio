@@ -262,6 +262,7 @@ class MobileGateway:
             media.append({**{k: m.get(k) for k in common}, "category": m["category"], "gated": bool(m.get("gated")),
                           "name": m["name"] + (" · uncensored" if m.get("adult") else ""), "defaults": m["defaults"],
                           "benchmarks": m.get("benchmarks") or [], "durations": m.get("durations") or [], "audio": bool(m.get("audio")), "segment_frames": m.get("segment_frames"),
+                          "quick": m.get("quick"),
                           "local_benchmarks": measured.get(m["id"], []), "reference": bool(ref), "first_frame": bool(ref.get("first_frame"))})
         for m in self.settings.models:
             if m.adult and not adult_ok:

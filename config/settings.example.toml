@@ -44,6 +44,7 @@ auth_provider = "oauth2"
 session_prefix = "slt-aihub"
 allowed_gpus = ["T4", "L4", "G4", "A100", "H100"]
 default_profile = "equilibrado"
+gpu_wait_minutes = 30 # sem vaga para a GPU: tenta de novo por até 30 min (0 a 240)
 preferred_transport = "auto" # auto: tenta ssh_tunnel loopback oficial, fallback colab_exec
 tunnel_local_port = 11436
 remote_ollama_port = 11434

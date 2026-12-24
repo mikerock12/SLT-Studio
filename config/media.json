@@ -18,6 +18,15 @@
       "height": 1024,
       "seed": 42
     },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [6, 9, 12],
+      "quality": {"rapida": [9, "menor"], "padrao": [9, "padrao"], "alta": [9, "maior"]}
+    },
     "pipeline": "ZImagePipeline",
     "reference": {
       "pipeline": "ZImageImg2ImgPipeline",
@@ -65,6 +74,15 @@
       "width": 1024,
       "height": 1024,
       "seed": 42
+    },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [4],
+      "quality": {"rapida": [4, "menor"], "padrao": [4, "padrao"], "alta": [4, "maior"]}
     },
     "pipeline": "Flux2KleinPipeline",
     "reference": {
@@ -114,6 +132,15 @@
       "height": 1024,
       "seed": 42
     },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [8],
+      "quality": {"rapida": [8, "menor"], "padrao": [8, "padrao"], "alta": [8, "maior"]}
+    },
     "pipeline": "QwenImage21Pipeline",
     "reference": {
       "pipeline": "QwenImage21Pipeline",
@@ -152,6 +179,15 @@
       "width": 1024,
       "height": 1024,
       "seed": 42
+    },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [20, 30, 40, 50],
+      "quality": {"rapida": [20, "menor"], "padrao": [40, "padrao"], "alta": [50, "maior"]}
     },
     "pipeline": "QwenImage21Pipeline",
     "reference": {
@@ -192,6 +228,15 @@
       "height": 1024,
       "seed": 42
     },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [20, 28, 40, 50],
+      "quality": {"rapida": [20, "menor"], "padrao": [28, "padrao"], "alta": [40, "maior"]}
+    },
     "pipeline": "FluxPipeline",
     "gated": true,
     "reference": {
@@ -221,6 +266,15 @@
       "width": 1024,
       "height": 1024,
       "seed": 42
+    },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [2, 3, 4],
+      "quality": {"rapida": [2, "menor"], "padrao": [4, "padrao"], "alta": [4, "maior"]}
     },
     "pipeline": "FluxPipeline",
     "reference": {
@@ -262,6 +316,13 @@
       "width": 1024,
       "height": 1024,
       "seed": 42
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]]
+      },
+      "steps": [20, 28, 40, 50],
+      "quality": {"rapida": [20, "padrao"], "padrao": [28, "padrao"], "alta": [40, "padrao"]}
     },
     "pipeline": "StableDiffusionXLPipeline",
     "reference": {
@@ -312,6 +373,13 @@
       "height": 1024,
       "seed": 42
     },
+    "quick": {
+      "sizes": {
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]]
+      },
+      "steps": [20, 30, 40, 50],
+      "quality": {"rapida": [20, "padrao"], "padrao": [30, "padrao"], "alta": [40, "padrao"]}
+    },
     "pipeline": "StableDiffusionXLPipeline",
     "adult": true,
     "prompt_language": "en",
@@ -357,6 +425,15 @@
       "height": 1024,
       "seed": 42
     },
+    "quick": {
+      "sizes": {
+        "menor": [[768, 768], [1008, 576], [576, 1008], [880, 656], [656, 880], [944, 624], [624, 944]],
+        "padrao": [[1024, 1024], [1344, 768], [768, 1344], [1152, 896], [896, 1152], [1216, 832], [832, 1216]],
+        "maior": [[1328, 1328], [1664, 928], [928, 1664], [1472, 1104], [1104, 1472], [1584, 1056], [1056, 1584]]
+      },
+      "steps": [20, 30, 40, 50],
+      "quality": {"rapida": [20, "menor"], "padrao": [40, "padrao"], "alta": [50, "maior"]}
+    },
     "pipeline": "QwenImagePipeline",
     "reference": {
       "pipeline": "QwenImageImg2ImgPipeline",
@@ -386,6 +463,15 @@
       "seed": 42,
       "frames": 121,
       "fps": 24
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[768, 448], [448, 768], [768, 512], [512, 768], [640, 640]],
+        "maior": [[960, 544], [544, 960], [960, 640], [640, 960], [768, 768]]
+      },
+      "steps": [8],
+      "fps": [24, 25, 30],
+      "quality": {"padrao": [8, "padrao"], "alta": [8, "maior"]}
     },
     "pipeline": "LTX2Pipeline",
     "audio": true,
@@ -483,6 +569,14 @@
       "frames": 121,
       "fps": 24
     },
+    "quick": {
+      "sizes": {
+        "padrao": [[1280, 704], [704, 1280]]
+      },
+      "steps": [4],
+      "fps": [24],
+      "quality": {}
+    },
     "pipeline": "WanPipeline",
     "benchmarks": [
       {
@@ -524,6 +618,14 @@
       "seed": 42,
       "frames": 73,
       "fps": 24
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[1280, 704], [704, 1280]]
+      },
+      "steps": [20, 30, 40, 50],
+      "fps": [24],
+      "quality": {"rapida": [20, "padrao"], "padrao": [40, "padrao"], "alta": [50, "padrao"]}
     },
     "pipeline": "WanPipeline",
     "repo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
@@ -575,6 +677,14 @@
       "frames": 49,
       "fps": 24
     },
+    "quick": {
+      "sizes": {
+        "padrao": [[848, 480], [480, 848], [736, 544], [544, 736], [640, 640]]
+      },
+      "steps": [20, 30, 50],
+      "fps": [24],
+      "quality": {"rapida": [20, "padrao"], "padrao": [30, "padrao"], "alta": [50, "padrao"]}
+    },
     "pipeline": "HunyuanVideo15Pipeline",
     "repo": "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v",
     "benchmarks": [
@@ -617,6 +727,14 @@
       "seed": 42,
       "frames": 81,
       "fps": 16
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[832, 480], [480, 832]]
+      },
+      "steps": [4, 6, 8],
+      "fps": [16],
+      "quality": {"padrao": [4, "padrao"], "alta": [8, "padrao"]}
     },
     "pipeline": "WanPipeline",
     "adult": true,
@@ -674,6 +792,15 @@
       "frames": 33,
       "fps": 16
     },
+    "quick": {
+      "sizes": {
+        "padrao": [[832, 480], [480, 832]],
+        "maior": [[1280, 720], [720, 1280]]
+      },
+      "steps": [20, 30, 40],
+      "fps": [16],
+      "quality": {"rapida": [20, "padrao"], "padrao": [30, "padrao"], "alta": [40, "maior"]}
+    },
     "pipeline": "WanPipeline",
     "repo": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
     "commercial_use": "Permitido pela licença",
@@ -704,6 +831,14 @@
       "seed": 42,
       "frames": 49,
       "fps": 8
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[720, 480]]
+      },
+      "steps": [30, 50],
+      "fps": [8],
+      "quality": {"rapida": [30, "padrao"], "padrao": [50, "padrao"]}
     },
     "pipeline": "CogVideoXPipeline",
     "prompt_language": "en",
@@ -755,6 +890,15 @@
       "seed": 42,
       "frames": 97,
       "fps": 24
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[832, 480], [480, 832], [768, 512], [512, 768], [640, 640]],
+        "maior": [[1216, 704], [704, 1216], [1056, 704], [704, 1056], [896, 896]]
+      },
+      "steps": [8],
+      "fps": [24, 25, 30],
+      "quality": {"padrao": [8, "padrao"], "alta": [8, "maior"]}
     },
     "pipeline": "LTXConditionPipeline",
     "prompt_language": "en",
@@ -862,6 +1006,15 @@
       "seed": 42,
       "frames": 49,
       "fps": 24
+    },
+    "quick": {
+      "sizes": {
+        "padrao": [[832, 480], [480, 832], [768, 512], [512, 768], [640, 640]],
+        "maior": [[1216, 704], [704, 1216], [1056, 704], [704, 1056], [896, 896]]
+      },
+      "steps": [20, 30, 40, 50],
+      "fps": [24, 25, 30],
+      "quality": {"rapida": [20, "padrao"], "padrao": [30, "padrao"], "alta": [40, "maior"]}
     },
     "pipeline": "LTXPipeline",
     "reference": {

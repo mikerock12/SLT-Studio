@@ -164,6 +164,8 @@ class ColabSection(BaseModel):
     session_prefix: str = "slt-aihub"
     allowed_gpus: list[str] = Field(default_factory=lambda: list(ALLOWED_COLAB_GPUS))
     default_profile: str = "equilibrado"
+    # Minutos insistindo quando o Colab está sem vaga para a GPU. 0 = uma tentativa só.
+    gpu_wait_minutes: int = Field(default=30, ge=0, le=240)
     preferred_transport: str = "auto"
     tunnel_local_port: int = 11436
     remote_ollama_port: int = 11434

@@ -816,7 +816,22 @@ body { display:flex; flex-direction:column; color-scheme:dark; }
 .rating-note { font-size: 11px; color: var(--muted); }
 .rating-change { border: 0; padding: 0 4px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 
-/* Duração do vídeo, no chat */
-.duration { display: grid; gap: 6px; padding: 4px 0 8px; }
-.duration-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.duration-button { min-width: 56px; min-height: 30px; padding: 0 12px; }
+/* Escolhas prontas de imagem e vídeo, no chat */
+.quick { position: relative; display: grid; gap: 6px; padding: 2px 0 8px; }
+.quick-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+.quick-button, .quick-option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border);
+  border-radius: 10px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.quick-button { flex: none; white-space: nowrap; }
+.quick-button::after { content: "▾"; color: var(--muted); }
+.quick-button span, .quick-option span { display: grid; }
+.quick small { font-size: 11px; color: var(--muted); }
+.quick b { font-weight: 600; }
+.quick-button:hover, .quick-button:focus-visible, .quick-button[aria-expanded="true"], .quick-option:hover, .quick-option:focus-visible, .quick-option.chosen { border-color: var(--accent); }
+.quick-option.chosen b { color: var(--accent); }
+.quick button:disabled { opacity: .5; cursor: default; }
+.quick-menu { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 30; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px;
+  width: 100%; max-width: 760px; max-height: 46vh; overflow-y: auto; padding: 10px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg-card); box-shadow: 0 12px 32px #0009; }
+.quick-menu[hidden] { display: none; }
+.quick .quick-shape { display: grid; place-items: center; flex: none; width: 32px; height: 32px; }
+.quick-shape i { border: 2px solid var(--accent); border-radius: 3px; background: #38bdf822; }
