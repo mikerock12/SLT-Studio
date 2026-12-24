@@ -917,7 +917,7 @@ class HubSupervisor:
                 label = item["name"] if item else alternative
                 alts.append({"gpu": g, "model_id": alternative, "high_mem": high,
                              "context_length": 16384,
-                             "label": f"NVIDIA {g} · {'High-RAM' if high else 'RAM padrão'} · {label}"})
+                             "label": f"NVIDIA {g} · {'High-RAM' if high or g == 'L4' else 'RAM padrão'} · {label}"})
 
             return {
                 "ok": False,

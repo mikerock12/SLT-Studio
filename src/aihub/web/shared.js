@@ -100,8 +100,31 @@ const SltShared = (() => {
   }
 
   // VRAM e RAM típicas, em GiB, de cada máquina do Colab. `high` é a RAM com a opção High-RAM.
-  const MACHINES = {T4: {vram: 15, ram: 12.7, high: 51}, L4: {vram: 22.5, ram: 53}, G4: {vram: 95, ram: 176},
+  // `single`: o Colab só oferece essa GPU com memória alta, sem opção para escolher.
+  const MACHINES = {T4: {vram: 15, ram: 12.7, high: 51}, L4: {vram: 22.5, ram: 53, single: true}, G4: {vram: 95, ram: 176},
     A100: {vram: 40, ram: 83.5, high: 167}, H100: {vram: 80, ram: 234}};
+
+  // GPU que vale para o modelo: a da máquina conectada com ele ou a escolhida na tela.
+  function gpuFor(m, session, chosen) {
+    if (!m || !session || session.model_id !== m.id) return chosen;
+    return Object.keys(MACHINES).find(g => String(session.gpu || "").includes(g)) || chosen;
+  }
+
+  // Opções de memória da GPU escolhida. `values` são os valores da opção padrão e da High-RAM.
+  // Só redesenha quando a GPU muda, e guarda a escolha para quando a GPU voltar a ter opção.
+  function memoryOptions(select, gpu, values) {
+    if (select.dataset.gpu === gpu) return;
+    if (!select.disabled) select.dataset.choice = select.value;
+    const spec = MACHINES[gpu] || MACHINES.T4, single = !!spec.single;
+    const option = (value, name, gib) => Object.assign(document.createElement("option"),
+      {value, textContent: name + (gib ? " · " + nf(gib) + " GiB" : "")});
+    select.replaceChildren(...(single ? [option(values[0], "High-RAM", spec.ram)] :
+      [option(values[0], "RAM padrão", spec.ram), option(values[1], "High-RAM", spec.high)]));
+    select.value = single ? values[0] : select.dataset.choice || values[0];
+    select.disabled = single;
+    select.title = single ? "A " + gpu + " já vem com High-RAM. O Colab não oferece outra opção de memória para ela." : "Memória RAM da máquina";
+    select.dataset.gpu = gpu;
+  }
 
   // Diz se o modelo cabe e, quando não cabe, o que falta. `live` traz a máquina já conectada, em GiB.
   function fit(m, gpu, high = false, live = null) {
@@ -234,6 +257,6 @@ const SltShared = (() => {
     if (m.gated) rows.push(["Acesso", "Exige aceite no Hugging Face"]);
     return rows;
   }
-  return {clock, machine, signal, eta, job, connection, jobLine, reads, icons, attachReason, details, benchmarks, ratingBox, durations, durationBox, fit, MACHINES};
+  return {clock, machine, signal, eta, job, connection, jobLine, reads, icons, attachReason, details, benchmarks, ratingBox, durations, durationBox, fit, gpuFor, memoryOptions, MACHINES};
 })();
 if (typeof module !== "undefined") module.exports = SltShared;
