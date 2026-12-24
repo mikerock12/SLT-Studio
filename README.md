@@ -55,6 +55,10 @@ Em **Chats → Trabalhos**, acompanhe a etapa, a porcentagem e a tentativa atual
 
 Nas conversas salvas, o banco local mantém o pedido, a imagem de referência e os parâmetros até a conclusão ou exclusão da conversa. O Studio repete a geração de mídia com a semente salva. O resultado pode variar conforme o hardware. Para texto e código, o Studio envia o trecho recuperado como contexto. A barra representa as etapas disponíveis para o agente. O texto parcial depende da transmissão progressiva pelo motor. Chats privados ficam em memória e não podem ser recuperados depois de fechar o Studio.
 
+**Escolhas prontas.** Nos chats de imagem e vídeo, no PC e no celular, os botões acima do campo de texto abrem listas de duração, formato, qualidade, resolução, taxa de quadros e passos. Cada modelo mostra só o que aceita. "Voltar ao padrão" desfaz as mudanças, e o ajuste fino continua em **Ajustes**.
+
+**GPU sem vaga.** Se o Colab estiver sem vaga, o Studio tenta de novo por até 30 minutos, sem gastar CCUs. Você pode cancelar quando quiser.
+
 **Duração do vídeo.** Nos chats de vídeo, no PC e no celular, escolha a duração acima do campo de texto. Cada modelo mostra só o que consegue gerar: por exemplo, até 5 segundos no Wan 2.2, até 20 segundos com som no LTX-2.3 e até 30 segundos no LTX 13B. O Studio estima o tempo de geração a partir dos testes na GPU ligada. Acima de 10 segundos, o LTX 13B gera trechos emendados: cada trecho continua os últimos quadros do anterior, por isso funciona bem com cenários e silhuetas, mas o rosto do personagem pode mudar de um trecho para outro e a imagem perde qualidade perto dos 30 segundos. A escolha fica salva por modelo e vale nos dois aparelhos.
 
 **Vídeo com som.** O LTX-2.3 gera imagem e som juntos: ambiente, efeitos e fala, inclusive em português. Descreva o som no pedido e ponha a fala entre aspas. Os outros modelos de vídeo do catálogo saem sem som. O volume varia entre as gerações; confira o áudio antes de usar. O leitor de texto dele é um Gemma 3 e segue também a licença Gemma.

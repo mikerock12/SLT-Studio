@@ -307,6 +307,7 @@
       ["Custo estimado (60 min)", nf(plan.projected_ccu) + " CCU"],
       ["Teto da sessão", nf(plan.session_cap_ccu) + " CCU · até " + plan.max_allowed_minutes + " min"],
       ["Reserva protegida", nf(plan.reserve_ccu) + " CCU"],
+      ...(plan.gpu_wait_minutes ? [["Se não houver vaga", "tenta por até " + plan.gpu_wait_minutes + " min"]] : []),
     ];
     box.replaceChildren(...lines.map(([k, v]) => make("div", {className: "row"},
       make("span", {className: "label", textContent: k}), make("b", {textContent: v}))));
@@ -688,22 +689,22 @@
     return models.find(m => m.id === id && m.category !== "Chat");
   }
   const activeModel = () => models.find(m => m.id === status?.session?.model_id);
-  let drawnDuration = "";
-  function syncDuration(m) {
+  let drawnQuick = "";
+  function syncQuick(m) {
     const gpu = ["T4", "L4", "A100", "H100", "G4"].find(g => String(status?.session?.gpu || "").includes(g)) || "";
-    const view = m && S.durations(m, settings[m.id] || {}, gpu), key = view ? m.id + JSON.stringify(view) : "";
-    $("duration-box").hidden = !view;
-    if (key === drawnDuration) return;
-    drawnDuration = key;
-    $("duration-box").replaceChildren(...(view ? [S.durationBox(view, async frames => {
-      settings = (await pc("POST", "preferences/models", {model_id: m.id, values: {...settings[m.id], frames}})).model_settings;
+    const view = m && S.quick(m, settings[m.id] || {}, gpu), key = view ? m.id + JSON.stringify(view) : "";
+    $("quick-box").hidden = !view;
+    if (key === drawnQuick) return;
+    drawnQuick = key;
+    $("quick-box").replaceChildren(...(view ? [S.quickBox(view, async patch => {
+      settings = (await pc("POST", "preferences/models", {model_id: m.id, values: {...settings[m.id], ...patch}})).model_settings;
       if (media()?.id === m.id) drawSettings(m);
-      syncDuration(m);
+      syncQuick(m);
     })] : []));
   }
   function syncComposer() {
     const m = activeMedia(), model = activeModel(), can = S.reads(model);
-    syncDuration(m);
+    syncQuick(m);
     // Sempre visível. Cinza quando o modelo lê só texto; o toque explica o motivo.
     $("ref-pick").classList.toggle("off", !can.any);
     $("ref-pick").setAttribute("aria-disabled", String(!can.any));

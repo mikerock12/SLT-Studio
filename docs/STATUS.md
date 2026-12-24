@@ -1,5 +1,13 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Próxima versão · Espera por vaga e escolhas prontas no chat · 24/12/2026 · não publicada
+
+**Espera por vaga.** Com a GPU sem vaga no Colab (HTTP 503), o Studio desistia depois de duas tentativas, em cerca de um minuto. Agora repete o pedido por até 30 minutos, com pausa de 30 segundos, e mostra a tentativa e o tempo. Nenhuma máquina fica ligada durante a espera. O botão de cancelar interrompe na hora, e o prazo da sessão só começa quando a GPU é entregue. Recusa por cota ou permissão, limite de sessões e falha desconhecida encerram na primeira resposta. Antes de repetir, o Studio lista as sessões: se surgiu uma máquina da mesma GPU que ele não reconhece, para e avisa, para não ligar duas. O tempo fica em `gpu_wait_minutes`, na seção `[colab]`; 0 volta a uma tentativa.
+
+**Escolhas prontas de imagem e vídeo.** O chat do PC e do celular ganhou botões com lista para duração, formato (com desenho), qualidade, resolução, taxa de quadros e passos. As opções ficam em `quick`, no catálogo `config/media.json`, e cada modelo mostra só o que aceita; o que é fixo aparece em texto. O ajuste fino continua no mesmo lugar e aceita vídeos com mais de 161 quadros, que o formulário do PC recusava. A estimativa de tempo só aparece para resolução e passos já medidos.
+
+Conferido no PC e no celular com Colab simulado. Os testes percorrem todas as combinações oferecidas nos 18 modelos. **Pendente:** as resoluções maiores e menores que o padrão ainda não foram geradas numa GPU real, e a espera por vaga ainda não foi observada no Colab real.
+
 ## Studio 1.6.2 · Memória da L4 e tela sem máquina ligada · 23/12/2026
 
 **High-RAM na L4.** O Colab só oferece a L4 com memória alta. O painel desmarcava High-RAM e mostrava "RAM Padrão" sem explicar. Agora o PC e o celular mostram "High-RAM · 53 GiB" fixo na L4, com o motivo na dica do PC. As outras GPUs mostram a memória de cada opção, e a escolha volta ao trocar de GPU. O pedido enviado ao Colab não mudou.

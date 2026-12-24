@@ -882,17 +882,18 @@
     }
   });
 
-  let drawnDuration = "";
-  function syncDuration(media) {
-    const box = el("duration-box"), session = overview?.active_session;
+  let drawnQuick = "";
+  function syncQuick(media) {
+    const box = el("quick-box"), session = overview?.active_session;
     const gpu = SltShared.gpuFor(media, session, el("sel-gpu").value);
-    const view = media && SltShared.durations(media, preferences(media.id), gpu);
+    const view = media && SltShared.quick(media, preferences(media.id), gpu);
     const key = view ? media.id + JSON.stringify(view) : "";
     box.hidden = !view;
-    if (key === drawnDuration) return;
-    drawnDuration = key;
-    box.replaceChildren(...(view ? [SltShared.durationBox(view, async frames => {
-      await saveSettings(media.id, {...preferences(media.id), frames});
+    if (key === drawnQuick) return;
+    drawnQuick = key;
+    box.replaceChildren(...(view ? [SltShared.quickBox(view, async patch => {
+      await saveSettings(media.id, {...preferences(media.id), ...patch});
+      updateCompatibilityHint();
       syncComposer();
     })] : []));
   }
@@ -901,7 +902,7 @@
     const privacy = isPrivate(currentThreadId);
     el("btn-cancel-chat").classList.toggle("hidden", !tasks.has(currentThreadId));
     const media = selectedMedia();
-    syncDuration(media);
+    syncQuick(media);
     const file = attachments.get(currentThreadId);
     el("btn-send-chat").disabled = busy || readingFile || (!media && !activeWorkspace);
     el("attach-file").disabled = busy || readingFile;
@@ -1565,6 +1566,7 @@
         <div><strong>Placa de Vídeo (GPU):</strong> NVIDIA ${plan.gpu} (${escapeHtml(el("sel-shape").selectedOptions[0].textContent)})</div>
         <div><strong>Modelo:</strong> <code>${escapeHtml(modelId)}</code> · ${escapeHtml(modelSummary)}</div>
         <div><strong>Estimativa de Uso (60 min):</strong> ~${plan.projected_ccu} CCU (Teto da sessão: ${plan.session_cap_ccu} CCU)</div>
+        ${plan.gpu_wait_minutes ? `<div><strong>Se não houver vaga:</strong> tenta por até ${plan.gpu_wait_minutes} min, sem gastar CCUs. Você pode cancelar.</div>` : ""}
         ${(plan.reasons || []).concat(plan.model_notes || []).map(r => `<div class="warning-note">• ${escapeHtml(r)}</div>`).join("")}
       `;
       document.getElementById("confirm-modal").classList.remove("hidden");
@@ -1890,7 +1892,7 @@
     temperature:["Temperatura",0,2,0.05], top_p:["Top P",0.01,1,0.01], max_tokens:["Saída máxima (tokens)",64,32768,1],
     steps:["Passos",1,150,1], cfg:["Escala CFG",0,30,0.1], width:["Largura",256,2048,16],
     height:["Altura",256,2048,16], seed:["Semente",0,4294967295,1],
-    frames:["Quadros",9,161,4], fps:["Quadros/s",1,60,1]
+    frames:["Quadros",9,961,4], fps:["Quadros/s",1,60,1]
   };
   let candidate;
   function drawSettings(reset=false) {

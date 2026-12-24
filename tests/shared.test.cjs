@@ -120,3 +120,52 @@ test("GPU do modelo: sem máquina ou sem modelo de mídia vale a escolhida na te
   assert.equal(S.gpuFor(media, session, "T4"), "L4");
   assert.equal(S.gpuFor(media, {model_id: "video"}, "T4"), "T4");
 });
+
+test("escolhas prontas: toda opção de todo modelo é válida e aparece marcada depois do clique", () => {
+  for (const m of require("../config/media.json")) {
+    const ltx = m.pipeline.startsWith("LTX"), side = ltx || m.id.includes("TI2V") ? 32 : 16, stride = ltx ? 8 : 4;
+    const start = S.quick(m, {}, "L4"), seen = new Set(), todo = [{}];
+    assert.equal(start.changed, false, m.id);
+    assert.ok(start.controls.every(c => c.options.length > 1 && c.options.filter(o => o.chosen).length === 1), m.id);
+    while (todo.length) {
+      const values = todo.pop();
+      for (const c of S.quick(m, values, "L4").controls) for (const o of c.options) {
+        const next = {...values, ...o.patch}, key = JSON.stringify(Object.entries(next).sort());
+        const p = {...m.defaults, ...next}, again = S.quick(m, next, "L4").controls.find(x => x.key === c.key);
+        assert.ok(again.options.find(x => x.title === o.title)?.chosen, m.id + " " + c.key + " " + o.title);
+        assert.ok(p.width % side === 0 && p.height % side === 0, m.id + " " + p.width + "x" + p.height);
+        if (p.frames) assert.equal((p.frames - 1) % stride, 0, m.id);
+        if (!seen.has(key)) { seen.add(key); todo.push(next); }
+      }
+    }
+    assert.deepEqual({...m.defaults, ...start.reset}, m.defaults);
+  }
+});
+
+test("escolhas prontas: só o que o modelo aceita vira botão", () => {
+  const media = require("../config/media.json"), of = (id, v) => S.quick(media.find(m => m.id.includes(id)), v, "L4");
+  const keys = (id, v) => of(id, v).controls.map(c => c.key);
+  assert.deepEqual(keys("Z-Image"), ["format", "quality", "size", "steps"]);
+  assert.deepEqual(keys("LTX-2.3"), ["duration", "format", "quality", "size", "fps"]);
+  assert.match(of("LTX-2.3").note, /Fixo neste modelo: 8 passos/);
+  assert.deepEqual(keys("CogVideoX"), ["quality", "steps"]);
+  assert.match(of("CogVideoX").note, /6 s de vídeo, 720 × 480, 8 quadros por segundo/);
+  assert.equal(S.quick({id: "chat"}, {}, "L4"), null);
+});
+
+test("escolhas prontas: formato, qualidade e taxa preservam o resto", () => {
+  const media = require("../config/media.json"), ltx = media.find(m => m.id.includes("13B"));
+  const opt = (values, key, text) => S.quick(ltx, values, "L4").controls.find(c => c.key === key).options.find(o => o.title.includes(text));
+  let v = {seed: 7, ...opt({}, "format", "Vertical").patch};
+  v = {...v, ...opt(v, "quality", "Alta").patch};
+  assert.deepEqual([v.width, v.height, v.seed], [704, 1216, 7]);
+  v = {...v, ...opt(v, "duration", "10 seg").patch};
+  v = {...v, ...opt(v, "fps", "30").patch};
+  assert.equal(S.durations(ltx, v, "L4").options.find(o => o.chosen).seconds, 10);
+  assert.match(S.quick(ltx, v, "L4").note, /ainda não foi medida/);
+  const long = {...opt({}, "duration", "30 seg").patch};
+  assert.match(opt(long, "fps", "30").detail, /até 20 s/);
+  const custom = S.quick(ltx, {width: 800, height: 448, steps: 8}, "L4");
+  assert.equal(custom.controls.find(c => c.key === "quality").value, "Personalizada");
+  assert.ok(custom.controls.find(c => c.key === "format").options.every(o => !o.chosen));
+});

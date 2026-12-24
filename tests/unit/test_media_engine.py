@@ -780,3 +780,25 @@ def test_quiet_sound_gets_louder_without_clipping():
     assert engine.louder(Wave(.1)) == pytest.approx(.4)
     assert engine.louder(Wave(.6)) == pytest.approx(.9)
     assert engine.louder(Wave(.95)) == .95 and engine.louder(Wave(0)) == 0
+
+
+@pytest.mark.parametrize("model_id", list(_catalog()))
+def test_every_quick_choice_is_accepted(model_id):
+    from aihub.media import frames_for, parameters
+
+    model = _catalog()[model_id]
+    quick, defaults = model["quick"], model["defaults"]
+    sizes = [size for tier in quick["sizes"].values() for size in tier]
+    assert [defaults["width"], defaults["height"]] in quick["sizes"]["padrao"]
+    assert len({len(tier) for tier in quick["sizes"].values()}) == 1  # Mesmos formatos em todos os tamanhos.
+    assert defaults["steps"] in quick["steps"] and defaults.get("fps") in quick.get("fps", [None])
+    for steps, tier in quick["quality"].values():
+        assert steps in quick["steps"] and tier in quick["sizes"]
+    for width, height in sizes:
+        for steps in quick["steps"]:
+            assert parameters(model, {"width": width, "height": height, "steps": steps})
+    for fps in quick.get("fps", []):
+        limit = frames_for(model, model["durations"][-1], defaults["fps"])
+        frames = [frames_for(model, s, fps) for s in model["durations"]]
+        for value in [f for f in frames if f <= limit]:
+            assert parameters(model, {"fps": fps, "frames": value})
