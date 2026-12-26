@@ -1,11 +1,14 @@
 """Execução supervisionada de mídia na VM ativa. Não inicia sessões."""
 import base64
+import ctypes
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -115,24 +118,20 @@ def image_type(encoded):
 
 
 def invoke(sup, name, model, deadline, **task):
-    on_gen = task.pop("on_progress", None)
     seconds = (datetime.fromisoformat(deadline.replace("Z", "+00:00")) - utc_now()).total_seconds()
-    # Vídeo com offload por camada e nova tentativa pode passar de 20 min.
+    # Vale só para o preparo e o download. A geração não tem prazo: veja `run_to_end`.
     limit = 3600 if model.get("category") == "Vídeo" else 1200
     timeout = min(limit, int(seconds) - 35)
     if timeout < 15:
         raise RuntimeError("Tempo restante insuficiente para preparar ou gerar mídia.")
     source = (sup.settings.root_dir / "colab/media_engine.py").read_text(encoding="utf-8")
     job = dict(model=model, timeout=timeout, source=source, **task)
-    if model.get("gated") and "prompt" not in task:
+    if model.get("gated"):
         # Só a preparação baixa pesos. O token segue cifrado em Base64 pelo stdin do CLI.
         token = hf_access.load_token(sup.settings)
         if not token:
             raise RuntimeError(hf_access.MESSAGES["no_auth"])
         job["hf_token"] = token
-    if model.get("prompt_language") == "en" and "prompt" in task:
-        # O filtro também confere, na VM, o texto já traduzido que o modelo vai ler.
-        job["guard"] = Path(content_guard.__file__).read_text(encoding="utf-8")
     # O CLI recebe código pelo stdin. O processo filho recebe somente dados JSON no stdin.
     payload = base64.b64encode(json.dumps(job).encode()).decode()
     code = (
@@ -148,18 +147,99 @@ def invoke(sup, name, model, deadline, **task):
         "    p.wait(timeout=job['timeout']+10)\n"
         f"_studio_run(base64.b64decode('{payload}'))\n"
     )
-    on_line = on_gen if "prompt" in task else (lambda line: _report_progress(sup, model, line))
+    on_line = lambda line: _report_progress(sup, model, line)  # noqa: E731
     try:
         ok, out, _ = sup.colab.exec_inline_python(name, code, timeout=timeout + 15, on_line=on_line)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(ERRORS["timeout"]) from exc
     finally:
-        if on_line and not on_gen:
-            sup._update_progress(bytes_done=0, bytes_total=0, speed_mbps=0)
+        sup._update_progress(bytes_done=0, bytes_total=0, speed_mbps=0)
     results = [s.partition("STUDIO_MEDIA:")[2] for s in out.splitlines() if s.startswith("STUDIO_MEDIA:")]
     if not ok or not results:
         raise RuntimeError("O Colab não concluiu a tarefa de mídia. Confira o prazo da sessão e a RAM da máquina.")
-    result = json.loads(results[-1])
+    return _checked(json.loads(results[-1]))
+
+
+# A geração roda solta na VM. O PC acompanha em trechos curtos, em segundos.
+SEGMENT = 30
+RETRY_PAUSE = 5.0
+# Vida máxima de uma máquina do Colab, em segundos. Nenhuma geração chega perto disso.
+VM_LIFETIME = 86400
+
+
+def _hold(sup, name, progress, **changes):
+    """Prazo da sessão e gasto na tela. Uma falha aqui nunca derruba a geração."""
+    try:
+        progress.update(**{**sup.hold_for_generation(name), **changes})
+    except Exception:
+        pass
+
+
+def _vm_gone(sup, name):
+    """True só quando o Colab respondeu e a máquina não está na lista."""
+    try:
+        listed, sessions, _ = sup.colab.list_sessions()
+    except Exception:
+        return False
+    return listed and all(s.name != name for s in sessions)
+
+
+def run_to_end(sup, name, model, progress, on_line, **task):
+    """Gera sem prazo: só a pessoa cancela. Se a conexão cair, volta a acompanhar o mesmo trabalho.
+
+    Devolve None quando a pessoa cancelou.
+    """
+    root = sup.settings.root_dir / "colab"
+    helper = (root / "media_follow.py").read_text(encoding="utf-8")
+    key = uuid.uuid4().hex
+    job = dict(model=model, timeout=VM_LIFETIME, job_id=key,
+               source=(root / "media_engine.py").read_text(encoding="utf-8"), **task)
+    if model.get("prompt_language") == "en":
+        # O filtro também confere, na VM, o texto já traduzido que o modelo vai ler.
+        job["guard"] = Path(content_guard.__file__).read_text(encoding="utf-8")
+    payload = base64.b64encode(json.dumps(job).encode()).decode()
+    call, empty, missing, drops = f"_studio_run(base64.b64decode('{payload}'), {SEGMENT})", 0, 0, 0
+    finished = False
+    try:
+        while not progress["cancelled"]:
+            _hold(sup, name, progress)
+            try:
+                ok, out, _ = sup.colab.exec_inline_python(name, helper + "\nimport base64\n" + call + "\n",
+                                                          timeout=SEGMENT + 90, on_line=on_line)
+            except (subprocess.TimeoutExpired, OSError):
+                ok, out = False, ""
+            marks = [s for s in out.splitlines() if s.startswith(("STUDIO_MEDIA:", "STUDIO_MORE:", "STUDIO_LOST"))]
+            if marks and marks[-1].startswith("STUDIO_MEDIA:"):
+                finished = True
+                return _checked(json.loads(marks[-1].partition(":")[2]))
+            if marks and marks[-1] == "STUDIO_LOST":
+                raise RuntimeError(ERRORS["worker"])
+            if marks:
+                call, empty, missing, drops = f"_studio_follow('{key}', {int(marks[-1][12:])}, {SEGMENT})", 0, 0, 0
+                continue
+            # Sem resposta: o trabalho pode seguir na VM. Desiste só quando a máquina deixou de existir.
+            call = f"_studio_follow('{key}', -1, {SEGMENT})"
+            empty, drops = empty + bool(ok), drops + 1
+            missing = missing + 1 if _vm_gone(sup, name) else 0
+            if empty >= 3:
+                raise RuntimeError("O Colab não concluiu a tarefa de mídia. Confira a sessão e a RAM da máquina.")
+            if missing >= 2:
+                raise RuntimeError("A máquina do Colab foi encerrada antes do fim da geração.")
+            _hold(sup, name, progress,
+                  detail="Sem conexão com o Colab. A geração continua na VM, e o Studio tenta voltar…")
+            pause = time.monotonic() + min(30.0, RETRY_PAUSE * drops)
+            while time.monotonic() < pause and not progress["cancelled"]:
+                time.sleep(min(.25, RETRY_PAUSE))
+        return None
+    finally:
+        if not finished:
+            try:
+                sup.colab.exec_inline_python(name, f"{helper}\n_studio_stop('{key}')\n", timeout=SEGMENT + 90)
+            except Exception:
+                pass  # Sem conexão ou sem máquina não há o que encerrar daqui.
+
+
+def _checked(result):
     if result.get("error"):
         details = []
         if result.get("stage") in {"venv", "pip", "worker", "download"}:
@@ -292,6 +372,12 @@ def generation_reporter(progress, label, tracker=None):
     return on_line
 
 
+def _keep_pc_awake(on):
+    """Impede a suspensão automática do Windows só enquanto este pedido gera. Vale para a thread atual."""
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
 def _work(params, reference):
     return {"steps": params.get("steps", 1), "reference": bool(reference),
             "pixels": params.get("width", 1) * params.get("height", 1) * params.get("frames", 1)}
@@ -308,12 +394,18 @@ def generate(sup, snap, prompt, params, progress, reference=None):
         if progress["cancelled"]:
             return
     sup._active_inferences += 1
+    holding = False
     try:
         sess, current = sup.preflight_inference_guard()
         if (name, snap.allowed_model) != (current.session_name, current.allowed_model):
             raise RuntimeError("A sessão ou o modelo mudou. Envie o pedido de novo.")
         if progress["cancelled"]:
             return
+        # Daqui até o arquivo chegar, nenhum limite automático encerra a máquina.
+        sup.generating += 1
+        holding = True
+        _keep_pc_awake(True)
+        _hold(sup, name, progress, ccu_since=time.monotonic())
         label = f"Gerando {model['category'].lower()} com {model['name']}"
         # O histórico de etapas usado nas previsões não recebe conversas privadas.
         history = getattr(progress, "storage", None)
@@ -327,10 +419,9 @@ def generate(sup, snap, prompt, params, progress, reference=None):
             # Uma nova tentativa automática quando a falha é passageira (rede, processo encerrado).
             for attempt in range(2):
                 try:
-                    result = invoke(sup, name, model, sess["lease_expires_at_utc"],
-                                    prompt=prompt, params=params, filename=filename, reference=reference,
-                                    strength=params.get("strength"), reference_mode=params.get("reference_mode"),
-                                    on_progress=generation_reporter(progress, label, track))
+                    result = run_to_end(sup, name, model, progress, generation_reporter(progress, label, track),
+                                        prompt=prompt, params=params, filename=filename, reference=reference,
+                                        strength=params.get("strength"), reference_mode=params.get("reference_mode"))
                     break
                 except RuntimeError as exc:
                     transient = str(exc).startswith((ERRORS["network"], ERRORS["worker"], "O Colab não concluiu"))
@@ -338,7 +429,7 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                         raise
                     track.stage("retry", "A geração caiu no meio. Enviando de novo", step=0,
                                 attempts=progress.get("attempts", 1)+1)
-            if progress["cancelled"]:
+            if progress["cancelled"] or not result:
                 return
             if result.get("degraded"):
                 progress["degraded"] = [str(x)[:40] for x in result["degraded"]][:3]
@@ -355,7 +446,6 @@ def generate(sup, snap, prompt, params, progress, reference=None):
                 except RuntimeError:
                     if attempt == 2 or progress["cancelled"]:
                         raise
-                    import time
                     time.sleep(3 * (attempt + 1))
             seconds = track.finish()
             if data:
@@ -374,11 +464,15 @@ def generate(sup, snap, prompt, params, progress, reference=None):
             return data
         finally:
             try:
-                sup.colab.exec_inline_python(name, f"from pathlib import Path; Path('/content/{filename}').unlink(missing_ok=True)", timeout=20)
+                sup.colab.exec_inline_python(
+                    name, "from pathlib import Path\nfor p in [Path('/content/" + filename + "'), "
+                    "*Path('/content').glob('.studio-*')]: p.unlink(missing_ok=True)\n", timeout=20)
             except Exception:
                 pass  # A VM é temporária. Nunca abre outra sessão para limpeza.
     finally:
-        import time
+        if holding:
+            sup.generating -= 1
+            _keep_pc_awake(False)
         sup._active_inferences -= 1
         sup._last_activity_monotonic = time.monotonic()
         sup._inference_lock.release()

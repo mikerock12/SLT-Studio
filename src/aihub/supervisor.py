@@ -109,6 +109,8 @@ class HubSupervisor:
         self._consecutive_monitor_failures = 0
         self._last_activity_monotonic = time.monotonic()
         self._active_inferences = 0
+        # Gerações de imagem ou vídeo em andamento. Só a pessoa pode interrompê-las.
+        self.generating = 0
 
         self._progress_lock = threading.Lock()
         self._cancel_requested = threading.Event()
@@ -1347,6 +1349,26 @@ class HubSupervisor:
             self._conn_started_monotonic = None
         return {"ok": all_ok, "stopped": results}
 
+    def hold_for_generation(self, session_name: str) -> dict[str, float | None]:
+        """Mantém o prazo da sessão à frente da geração em curso. Devolve a taxa e o saldo para a tela."""
+        sess = self.storage.get_session(session_name) or {}
+        ahead = utc_now() + timedelta(minutes=15)
+        lease = self.colab.read_lease(session_name)
+        if lease and lease.get("status") == "active" and sess.get("status") == "active":
+            ends = datetime.fromisoformat(sess["lease_expires_at_utc"].replace("Z", "+00:00"))
+            if ends < ahead:
+                until = to_utc_iso(ahead + timedelta(minutes=15))
+                self.colab.write_lease(session_name, {**lease, "lease_expires_at_utc": until})
+                self.storage.upsert_session({"session_name": session_name, "lease_expires_at_utc": until})
+        latest = self.storage.get_latest_usage_sample(valid_only=True, account_ref=self.account_ref) or {}
+        rate = Decimal(latest.get("rate_ccu_per_hour") or "0")
+        # A taxa da conta só vale para esta máquina quando não há outra ligada.
+        if rate <= 0 or latest.get("session_name") != session_name or latest.get("external_sessions_count"):
+            gpu = str(sess.get("detected_gpu") or sess.get("requested_gpu") or "").upper()
+            rate = next((v for k, v in INDICATIVE_GPU_RATES_CCU_H.items() if k in gpu), Decimal("0"))
+        balance = latest.get("balance_ccu")
+        return {"ccu_rate": float(rate) or None, "ccu_balance": float(balance) if balance is not None else None}
+
     def monitor_tick(self) -> dict[str, Any]:
         """Executado periodicamente (60 s padrão) apenas quando há sessão gerenciada ativa."""
         active_list = self.storage.get_active_managed_sessions()
@@ -1401,7 +1423,8 @@ class HubSupervisor:
             consecutive_monitor_failures=self._consecutive_monitor_failures,
         )
 
-        if decision.should_stop:
+        # A geração em curso vai até o fim. Os limites voltam a valer quando ela termina.
+        if decision.should_stop and not self.generating:
             stop_res = self.stop_active_sessions(session_name=sname, reason=decision.reason)
             return {"active": False, "auto_stopped": True, "reason": decision.reason, "stop_result": stop_res}
 
@@ -1460,6 +1483,13 @@ class HubSupervisor:
                 idle_minutes=0.0,
                 consecutive_monitor_failures=self._consecutive_monitor_failures,
             )
+            if stop_check.should_stop and self.generating:
+                raise GatewayPolicyError(
+                    402,
+                    "budget_or_lease_exceeded",
+                    "A sessão atingiu um limite de tempo ou de CCUs. A geração em andamento vai até o fim, "
+                    "e este novo pedido precisa de outra sessão.",
+                )
             if stop_check.should_stop:
                 self.stop_active_sessions(session_name=sess["session_name"], reason=stop_check.reason)
                 raise GatewayPolicyError(

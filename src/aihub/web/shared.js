@@ -35,6 +35,13 @@ const SltShared = (() => {
     return "Faltam cerca de " + clock(left) + (p.eta_scope === "etapa" ? " nesta etapa" : "");
   }
 
+  // Gasto da geração. A decisão é da pessoa: o Studio não interrompe sozinho.
+  function cost(p) {
+    const spent = num(p.ccu_spent), total = num(p.ccu_total);
+    if (total !== null) return "Gasto estimado: cerca de " + nf(total, 2) + " CCUs (" + nf(spent, 2) + " até agora)";
+    return spent === null ? "" : "Gasto até agora: cerca de " + nf(spent, 2) + " CCUs";
+  }
+
   // Andamento de um pedido do chat (texto, imagem ou vídeo).
   function job(p) {
     p = p || {};
@@ -42,13 +49,15 @@ const SltShared = (() => {
     const sig = p.media ? signal(p) : {text: "", late: false};
     const meta = ["Tempo: " + clock(p.elapsed_seconds)];
     if (p.media && !p.cancelled) meta.push(eta(p));
+    if (p.media && cost(p)) meta.push(cost(p));
     if (num(p.seconds_per_step) && p.phase === "generate") meta.push(nf(p.seconds_per_step, 2) + " s por passo");
     if (Number(p.attempts) > 1) meta.push("Tentativa " + p.attempts);
     if (p.media && machine(p.machine)) meta.push(machine(p.machine));
     if (sig.text && !sig.late) meta.push(sig.text);
     const stages = (p.stages || []).map(s => ({label: s.label, done: s.status === "done",
       time: s.status === "done" ? clock(s.seconds) : clock(p.phase_seconds)}));
-    return {title: p.detail || p.phase_label || "Preparando o pedido…", percent, meta, stages, late: sig.late ? sig.text : ""};
+    return {title: p.detail || p.phase_label || "Preparando o pedido…", percent, meta, stages,
+      late: [sig.late ? sig.text : "", p.ccu_short ? "O saldo de CCUs pode não bastar até o fim. Se ele acabar, o Colab desliga a máquina e a geração se perde." : ""].filter(Boolean).join(" ")};
   }
 
   // Conexão e preparo. A porcentagem é a do download medido; nas outras etapas só há a posição na lista.
@@ -101,8 +110,9 @@ const SltShared = (() => {
 
   // VRAM e RAM típicas, em GiB, de cada máquina do Colab. `high` é a RAM com a opção High-RAM.
   // `single`: o Colab só oferece essa GPU com memória alta, sem opção para escolher.
-  const MACHINES = {T4: {vram: 15, ram: 12.7, high: 51}, L4: {vram: 22.5, ram: 53, single: true}, G4: {vram: 95, ram: 176},
-    A100: {vram: 40, ram: 83.5, high: 167}, H100: {vram: 80, ram: 234}};
+  // `ccu` é o gasto por hora observado ou indicativo, e `ccuHigh`, o da máquina com High-RAM.
+  const MACHINES = {T4: {vram: 15, ram: 12.7, high: 51, ccu: 1.32, ccuHigh: 2.17}, L4: {vram: 22.5, ram: 53, single: true, ccu: 2.73},
+    G4: {vram: 95, ram: 176, ccu: 5.2}, A100: {vram: 40, ram: 83.5, high: 167, ccu: 13.08}, H100: {vram: 80, ram: 234, ccu: 26.5}};
 
   // GPU que vale para o modelo: a da máquina conectada com ele ou a escolhida na tela.
   function gpuFor(m, session, chosen) {
@@ -176,7 +186,12 @@ const SltShared = (() => {
     const failed = (m.benchmarks || []).find(b => b.gpu === gpu && b.failed);
     if (failed) return "Na " + gpu + ": " + failed.failed + ".";
     const about = estimated(m, gpu, p);
-    if (about) return "Estimativa na " + gpu + ": cerca de " + (about < 60 ? "1 min" : Math.round(about / 60) + " min") + ", conforme os testes.";
+    if (about) {
+      const min = Math.max(1, Math.round(about / 60)), spec = MACHINES[gpu];
+      const rate = spec && ((m.min_ram_gib || 0) > spec.ram && spec.ccuHigh || spec.ccu);
+      return "Estimativa na " + gpu + ": cerca de " + [min >= 60 && Math.floor(min / 60) + " h", (min < 60 || min % 60) && min % 60 + " min"].filter(Boolean).join(" ")
+        + (rate ? " e " + nf(rate * about / 3600, 2) + " CCUs" : "") + ", conforme os testes.";
+    }
     return gpu ? "Esta combinação ainda não foi medida na " + gpu + ". Se faltar memória, o Studio reduz e avisa." : "";
   }
 

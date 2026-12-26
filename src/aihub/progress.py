@@ -12,20 +12,26 @@ from typing import Any
 
 MAX_STAGES = 14
 # Campos internos em relógio monotônico. Nunca saem pela API: viram segundos decorridos.
-CLOCKS = ("started_at", "phase_at", "signal_at", "eta_at")
+CLOCKS = ("started_at", "phase_at", "signal_at", "eta_at", "ccu_since")
 
 
 def public(progress: dict[str, Any], now: float | None = None) -> dict[str, Any]:
     """Cópia para a tela, com os tempos calculados no momento da leitura."""
     now = time.monotonic() if now is None else now
     out = dict(progress)
-    started, phase, signal, eta_at = (out.pop(key, None) for key in CLOCKS)
+    started, phase, signal, eta_at, since = (out.pop(key, None) for key in CLOCKS)
+    rate, balance = out.pop("ccu_rate", None), out.pop("ccu_balance", None)
     live = bool(out.get("active"))
     out["elapsed_seconds"] = round(now - started, 1) if live and started else 0
     out["phase_seconds"] = round(now - phase, 1) if live and phase else 0
     out["signal_age_seconds"] = round(now - signal, 1) if live and signal else None
     eta = out.get("eta_seconds")
     out["eta_seconds"] = max(0, round(eta - (now - eta_at))) if live and eta is not None and eta_at else None
+    # Gasto da geração: taxa da máquina vezes o tempo. Sem taxa ou sem previsão, fica sem número.
+    left = rate * out["eta_seconds"] / 3600 if rate and out["eta_seconds"] is not None else None
+    out["ccu_spent"] = round(rate * (now - since) / 3600, 3) if live and rate and since is not None else None
+    out["ccu_total"] = round(out["ccu_spent"] + left, 3) if out["ccu_spent"] is not None and left is not None else None
+    out["ccu_short"] = out["ccu_total"] is not None and balance is not None and left > balance
     return out
 
 
@@ -68,7 +74,9 @@ class StageTracker:
         now = self.clock()
         left = None
         if steps:
-            self.marks = [*self.marks, (int(done), now)][-12:]
+            # Ao voltar de uma queda de conexão, o último passo chega de novo e não conta como ritmo.
+            if not self.marks or self.marks[-1][0] != int(done):
+                self.marks = [*self.marks, (int(done), now)][-12:]
             # O primeiro passo inclui a ida dos pesos para a GPU e não representa o ritmo.
             real = [m for m in self.marks if m[0] >= 1]
             if len(real) >= 2 and real[-1][0] > real[0][0]:

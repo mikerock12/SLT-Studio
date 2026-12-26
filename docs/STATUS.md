@@ -1,5 +1,17 @@
 # Status da Implementação — Smells Like Tech AI Hub
 
+## Studio 1.6.5 · A geração vai até o fim · 26/12/2026
+
+**Problema.** Um vídeo de 3 s no HunyuanVideo 1.5, na T4, foi interrompido no meio com "A operação ultrapassou o prazo disponível". O Studio limitava todo vídeo a 60 minutos, mesmo quando a própria estimativa passava disso. O prazo da sessão, o máximo de 120 minutos e o teto de CCUs também podiam cortar uma geração em andamento.
+
+**Mudança.** Imagem e vídeo não têm mais prazo. Durante a geração, nenhum limite automático encerra a máquina: o prazo da sessão é estendido, e os limites voltam a valer quando o arquivo chega. Um pedido novo feito com o limite já atingido é recusado sem derrubar o que está gerando. A pessoa continua podendo parar, desconectar ou usar a emergência.
+
+**Queda de conexão.** A geração roda num processo próprio na VM, e o Studio acompanha em trechos de 30 segundos. Se a conexão cair, ele volta ao mesmo trabalho, sem recomeçar. Parar agora encerra o processo na VM em até um minuto; antes, a VM terminava o vídeo descartado. O PC não entra em suspensão automática enquanto gera, e fechar o Studio com uma geração em andamento mostra um aviso.
+
+**Gasto em CCUs.** O andamento mostra o gasto estimado e o que já foi usado, no PC e no celular. Antes de gerar, a estimativa aparece junto do tempo quando a combinação já foi medida. O cálculo usa a taxa lida da conta quando só há esta máquina ligada, ou a taxa indicativa da GPU. Se o saldo não bastar até o fim, a tela avisa.
+
+**Validação.** Testes automáticos e tela do PC conferida com o Colab simulado: vídeo concluído com o prazo vencido no meio e duas quedas de conexão. **Pendente:** observar uma geração com mais de 60 minutos no Colab real. Se o saldo acabar ou o Colab desligar a máquina, a geração ainda se perde.
+
 ## Studio 1.6.4 · Espera ajustada · 24/12/2026
 
 **Problema.** No Colab real, a espera da 1.6.3 parou aos 19 e aos 10 minutos. Nas duas vezes a resposta mudou de "sem vaga" (HTTP 503) para recusa por limite da conta (HTTP 412), que encerrava na hora. Os registros indicam outra máquina ligada na mesma conta. A recusa por cota (HTTP 400) também pode ser passageira: na G4, o pedido seguinte recebeu 503.

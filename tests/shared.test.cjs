@@ -181,3 +181,16 @@ test("tempo de espera por vaga: padrão, escolha e valor fora da lista", () => {
   assert.deepEqual([chosen(30), S.waitMinutes()], [["tentar por até 2 h"], 120]);
   S.setWait(null);
 });
+
+test("gasto: aparece com o tempo estimado, antes e durante a geração", () => {
+  const run = {active: true, media: "mp4", eta_seconds: 5400, signal_age_seconds: 2, ccu_spent: 0.33, ccu_total: 3.33};
+  assert.ok(S.job(run).meta.includes("Gasto estimado: cerca de 3,33 CCUs (0,33 até agora)"));
+  assert.ok(S.job({...run, ccu_total: null}).meta.includes("Gasto até agora: cerca de 0,33 CCUs"));
+  assert.ok(!S.job({active: true, media: "png"}).meta.some(t => /CCU/.test(t)));
+  assert.match(S.job({...run, ccu_short: true}).late, /saldo de CCUs pode não bastar/);
+  assert.equal(S.job(run).late, "");
+  const m = {id: "x", min_ram_gib: 37, durations: [3], defaults: {steps: 30, width: 848, height: 480, fps: 24, frames: 73},
+    benchmarks: [{gpu: "T4", seconds: 6000, clip_seconds: 3, width: 848, height: 480, steps: 30}]};
+  assert.match(S.durations(m, {}, "T4").note, /cerca de 1 h 40 min e 3,62 CCUs/);
+  assert.match(S.durations({...m, min_ram_gib: 8}, {}, "T4").note, /e 2,2 CCUs/);
+});
