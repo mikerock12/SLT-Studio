@@ -26,11 +26,13 @@ IDNO = 7
 IDCANCEL = 2
 
 
-def _ask_stop_gpu_on_close(session_name: str) -> int:
+def _ask_stop_gpu_on_close(session_name: str, generating: bool = False) -> int:
     """Exibe caixa de diálogo nativa do Windows ao fechar a janela com GPU Colab ativa."""
     if os.name != "nt":
         return IDYES
     msg = (
+        "Há uma geração em andamento. Fechar o Studio agora interrompe e perde essa geração.\n\n" if generating else ""
+    ) + (
         f"A máquina remota '{session_name}' está ativa no Google Colab consumindo CCUs.\n\n"
         "• Clique em SIM para desconectar e liberar a GPU agora antes de sair (Recomendado).\n"
         "• Clique em NÃO para fechar apenas a interface e manter a VM ligada.\n"
@@ -307,7 +309,7 @@ def run_desktop_app() -> int:
                 active = [s for s in sup.storage.get_active_managed_sessions() if s.get("status") == "active"]
                 if not active:
                     return True
-                choice = _ask_stop_gpu_on_close(active[0]["session_name"])
+                choice = _ask_stop_gpu_on_close(active[0]["session_name"], bool(sup.generating))
                 if choice == IDCANCEL:
                     return False
                 if choice == IDYES:

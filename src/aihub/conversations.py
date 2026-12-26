@@ -81,9 +81,9 @@ class Conversations:
             turn = self._turns.get(thread_id)
             if not turn or not turn["active"]:
                 return {"ok": True, "cancelling": False}
-            # O worker de mídia não aceita interrupção: a VM termina a geração em curso antes de liberar.
+            # O pedido de parada chega à VM entre dois trechos do acompanhamento (veja `media.run_to_end`).
             turn.update(cancelled=True, percent=None, eta_seconds=None,
-                        detail="Parando: o Colab ainda termina a geração atual, que será descartada…"
+                        detail="Parando a geração no Colab. Leva até um minuto…"
                         if turn.get("media") else "Parando após a etapa atual…")
             return {"ok": True, "cancelling": True}
 

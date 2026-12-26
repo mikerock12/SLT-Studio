@@ -64,7 +64,8 @@ def public_job(thread_id: str, progress: dict[str, Any]) -> dict[str, Any]:
             "resumable": bool(progress.get("resumable")), "attempts": progress.get("attempts", 1),
             "request_id": progress.get("request_id", ""),
             "step": step, "max_steps": total, "percent": pct,
-            "eta_seconds": progress.get("eta_seconds"), "elapsed_seconds": progress.get("elapsed_seconds")}
+            "eta_seconds": progress.get("eta_seconds"), "elapsed_seconds": progress.get("elapsed_seconds"),
+            "ccu_spent": progress.get("ccu_spent"), "ccu_total": progress.get("ccu_total")}
 
 
 def is_online(doc: dict[str, Any] | None, now: float | None = None) -> bool:

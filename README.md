@@ -19,9 +19,9 @@ Exceções mínimas documentadas no disco `C:`:
 
 ### Instalação por usuário
 
-Se você já usa a versão 1.3 ou se a instalação da 1.4.0 parou ao configurar as dependências, feche o Studio e instale a 1.6.4 na mesma pasta. O aplicativo reconhece os caminhos padrão antigos e preserva o arquivo de configuração e o banco de conversas.
+Se você já usa a versão 1.3 ou se a instalação da 1.4.0 parou ao configurar as dependências, feche o Studio e instale a 1.6.5 na mesma pasta. O aplicativo reconhece os caminhos padrão antigos e preserva o arquivo de configuração e o banco de conversas.
 
-Abra **SmellsLikeTech-AIHub-Setup-1.6.4.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
+Abra **SmellsLikeTech-AIHub-Setup-1.6.5.exe** em Windows com WebView2 e acesso à internet. O instalador Inno Setup traz o ícone, o Studio, o uv e Python 3.12.16 com SHA-256 verificado. Baixa as dependências de uv.lock e o Colab CLI 0.8.1. O destino padrão é D:\SmellsLikeTech-AIHub-Studio quando o disco D: existe; sem ele, a pasta de programas do usuário. Escolha uma pasta dedicada fora do checkout. Agentes externos continuam opcionais. O instalador não solicita elevação, login ou GPU. Use o atalho do menu Iniciar ou da área de trabalho.
 
 Cada instalação usa sua própria pasta state e configurações. Para manter seu histórico existente, use o atalho SmellsLikeTech-AIHub.lnk no checkout. Feche uma instalação antes de abrir outra, pois ambas usam as mesmas portas locais. O executável gráfico padrão é .venv\Scripts\SmellsLikeTech-AIHub.exe. O ícone aparece nos atalhos e na janela nativa. No Explorer o binário interno pode mostrar o ícone genérico do Python. Os arquivos não têm assinatura comercial.
 
@@ -93,7 +93,11 @@ A lista **Modelo** na barra superior reúne Código e chat, Imagem e Vídeo. Os 
 3. Escreva sua mensagem e pressione Enter. Para mídia, descreva a cena. A imagem PNG ou o vídeo MP4 aparece no chat com um botão para salvar. A geração recebe a descrição atual e, nos modelos com o ícone 👁, uma imagem opcional. As conversas de código continuam usando o Ollama.
 4. **Ajustes** é opcional. Altere os parâmetros por modelo ou restaure os padrões. Para vídeo, prefira dimensões e quantidades de quadros dos padrões. Encerre a sessão ao terminar.
 
-O Studio configura o Diffusers na VM Colab, usa versões fixadas dos pesos e executa uma tarefa por vez. Não requer instalação manual de ComfyUI ou importação de fluxos. Pesos em cache na VM são reutilizados enquanto ela existir. Todos os perfis de mídia aceitam texto. Os que têm o ícone 👁 aceitam também uma imagem. O limite por resultado é 48 MiB. O botão de parar descarta a geração depois da etapa em andamento. Encerrar a VM interrompe o consumo após a liberação confirmada.
+O Studio configura o Diffusers na VM Colab, usa versões fixadas dos pesos e executa uma tarefa por vez. Não requer instalação manual de ComfyUI ou importação de fluxos. Pesos em cache na VM são reutilizados enquanto ela existir. Todos os perfis de mídia aceitam texto. Os que têm o ícone 👁 aceitam também uma imagem. O limite por resultado é 48 MiB. O botão de parar encerra a geração na VM em até um minuto.
+
+**A geração vai até o fim.** O Studio não interrompe uma imagem ou um vídeo por prazo da sessão, teto de CCUs ou reserva. Assim que houver tempo estimado, o andamento mostra também o gasto aproximado em CCUs, e parar é decisão sua. Se a conexão cair, a geração continua na VM e o Studio volta a acompanhá-la. Os limites da sessão voltam a valer quando a geração termina. O Studio precisa ficar aberto. Se o saldo acabar ou o Colab desligar a máquina, a geração se perde.
+
+ Encerrar a VM interrompe o consumo após a liberação confirmada.
 
 A disponibilidade depende de GPU, RAM, disco, tempo e licença. O FLUX.1 Dev exige acesso no Hugging Face (veja **Modelos com acesso restrito**). Para começar, use o FLUX.2 Klein em imagem e o LTX 13B em vídeo. Não há garantia de que modelos grandes caibam em qualquer L4. O arquivo config/media.json identifica o repositório de execução quando diferente da fonte original, a revisão, a licença e os padrões.
 
@@ -138,11 +142,11 @@ Os pesos são baixados do Hugging Face a cada máquina nova. O cache de pesos no
 
 ### App Android (SLT Studio)
 
-O APK espelha o Studio do PC pela rede Wi-Fi local. Ele mostra saldo e taxa, conecta GPUs e troca modelos com o mesmo plano e confirmação do PC, acompanha cada etapa dos trabalhos, conversa com os modelos de código, gera imagens e vídeos com referência e salva o resultado na galeria. Ficam só no PC: senhas, tokens e chaves, cadastro 18+, contas Google, edição livre de arquivos, pareamento e atualização do Studio. Use as duas pontas na versão 1.6.4. Mínimo Android 10; testado no emulador Android 16 com a tela do POCO X7 Pro (1220 × 2712, 446 dpi).
+O APK espelha o Studio do PC pela rede Wi-Fi local. Ele mostra saldo e taxa, conecta GPUs e troca modelos com o mesmo plano e confirmação do PC, acompanha cada etapa dos trabalhos, conversa com os modelos de código, gera imagens e vídeos com referência e salva o resultado na galeria. Ficam só no PC: senhas, tokens e chaves, cadastro 18+, contas Google, edição livre de arquivos, pareamento e atualização do Studio. Use as duas pontas na versão 1.6.5. Mínimo Android 10; testado no emulador Android 16 com a tela do POCO X7 Pro (1220 × 2712, 446 dpi).
 
 1. No PC, abra **Vínculos → Celular** e clique em **Ligar ponte**. Se o Windows perguntar, permita apenas em **redes privadas**.
 2. Clique em **Parear celular**. O PC mostra o endereço, um código de 10 caracteres válido por 3 minutos e o início da impressão digital do certificado.
-3. Instale dist\SLT-Studio-1.6.4.apk no celular (permita a instalação de fontes desconhecidas para o app usado para abrir o arquivo). Abra **SLT Studio**, digite endereço, porta e código e toque em **Parear**.
+3. Instale dist\SLT-Studio-1.6.5.apk no celular (permita a instalação de fontes desconhecidas para o app usado para abrir o arquivo). Abra **SLT Studio**, digite endereço, porta e código e toque em **Parear**.
 
 **Chats.** A aba **Chats** mostra os mesmos chats do Studio do PC, do mais recente para o mais antigo, e se atualiza sozinha a cada 3 s. Um chat criado ou continuado no celular aparece no PC em até 5 s, e o que o PC gera aparece no celular. **＋ Novo** abre um chat comum. **🔒 Privado** abre um chat que fica só na memória do PC, ligado a este aparelho: não aparece no Studio do PC nem em outro celular e é descartado ao fechar o app, ao tocar em **Descartar**, ao desparear, ao desligar a ponte ou ao fechar o Studio. **Salvar** transforma o privado em chat comum, que passa a sincronizar. O botão **⋯** renomeia, troca o projeto, cria um subchat ou exclui o chat, com efeito também no PC. O chat privado exige o Studio do PC 1.3.1 ou mais novo; com um PC mais antigo o app avisa e não cria o chat.
 
@@ -252,7 +256,7 @@ pwsh -ExecutionPolicy Bypass -File .\start-hub.ps1
 ## 5. Como Trocar Modelo, Ajustar Limites, Atualizar e Recuperar
 
 - **Trocar modelo ou perfil:** Edite `config\settings.toml` (seções `[profiles.*]`) ou passe `--gpu <GPU> --model <TAG>` em `aihub session plan` / `aihub session start`. Tags `:cloud` são proibidas.
-- **Ajustar orçamento e reserva:** Edite `config\budget.toml`. A reserva padrão (`reserve_ccu = 20.0`) nunca é consumida automaticamente.
+- **Ajustar orçamento e reserva:** Edite `config\budget.toml`. A reserva padrão (`reserve_ccu = 20.0`) impede novas sessões e novos pedidos. Uma imagem ou um vídeo já em geração vai até o fim e pode usar parte dela.
 - **Parada de emergência (funciona mesmo sem o painel/servidor Python):**
   ```powershell
   pwsh -ExecutionPolicy Bypass -File .\scripts\emergency-stop.ps1
